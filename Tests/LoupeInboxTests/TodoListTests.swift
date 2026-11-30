@@ -86,17 +86,17 @@ struct TodoListTests {
         let yours = model.todo().yours.filter { ids.contains($0.id) }
         // Newest first within a step.
         let order: [String] = [readyLater, ready, behind, running, conflicts, failing, changes, unasked, draft]
-        let reasons: [TodoReason] = [
+        let reasons: [TodoReason?] = [
             .readyToMerge, .readyToMerge, .approvedBehind, .approvedChecksRunning, .approvedConflicts, .approvedChecksFailing, .changesRequested,
             .requestReviewers, .draft,
         ]
-        let labels: [String] = [
+        let labels: [String?] = [
             "Ready to merge", "Ready to merge", "Approved · behind", "Approved · checks running", "Approved · conflicts", "Approved · checks failing",
             "Changes requested", "Request reviewers", "Draft",
         ]
         #expect(yours.map(\.id) == order)
         #expect(yours.map(\.reason) == reasons)
-        #expect(yours.map(\.reason.label) == labels)
+        #expect(yours.map(\.reason?.label) == labels)
         #expect(yours.allSatisfy { $0.problems.isEmpty }, "the reason says it")
         #expect(model.todo().review.allSatisfy { !ids.contains($0.id) })
     }
@@ -117,7 +117,7 @@ struct TodoListTests {
         let todo = model.todo()
         let waiting = todo.waiting.filter { [answered, awaitingReview].contains($0.id) }
         #expect(waiting.map(\.id) == [awaitingReview, answered], "most recently updated first")
-        let reasons: [TodoReason] = [.waitingOnReview, .pushedSinceChangesRequested]
+        let reasons: [TodoReason?] = [.waitingOnReview, .pushedSinceChangesRequested]
         #expect(waiting.map(\.reason) == reasons)
         #expect(!todo.yours.contains { [answered, awaitingReview].contains($0.id) })
         let mine = model.pullRequests(in: .mine, includingStale: true).map(\.id)
@@ -146,7 +146,7 @@ struct TodoListTests {
         let ids = [approvedFailing, changes, unaskedFailing, unasked, draftFailing, waitingFailing, waiting]
         let yours = todo.yours.filter { ids.contains($0.id) }
         #expect(yours.map(\.id) == [approvedFailing, changes, unasked, unaskedFailing, draftFailing], "each in its review state's step, newest first")
-        let reasons: [TodoReason] = [.approvedChecksFailing, .changesRequested, .requestReviewers, .requestReviewers, .draft]
+        let reasons: [TodoReason?] = [.approvedChecksFailing, .changesRequested, .requestReviewers, .requestReviewers, .draft]
         #expect(yours.map(\.reason) == reasons)
         let problems: [[TodoProblem]] = [[], [.conflicts], [], [.checksFailing], [.checksFailing]]
         #expect(yours.map(\.problems) == problems)

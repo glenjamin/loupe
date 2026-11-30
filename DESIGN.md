@@ -1267,3 +1267,7 @@ What's been read is the newest activity in the conversation while its tab is sho
 ### A tab's status is semibold
 
 At regular weight the status word read as lighter than the bold title beside it, more so in the paler colours such as Open's aqua. Semibold lets it hold its own without competing with the title. The lists' badges keep their weight, since their tinted capsule already sets them apart.
+
+### A search keeps PRs just merged in their place
+
+Glen wanted a PR merged in the last couple of days to stay where it was among a search's matches, in date order, rather than drop to "Merged and closed this month" below the open ones, since what was just merged is usually what's being looked for. While searching, a PR merged within 48 hours is listed with the open matches in the lists, where date order puts it, dimmed with its Merged badge as closed PRs are. In TODO mode, which orders by how near done rather than by date, it leads Yours, or Review, newest merged first, with no reason badge, as its state says it's done; Glen chose this over leaving TODO's in the section. Closed PRs, and merges older than that, stay in the section.

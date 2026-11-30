@@ -127,7 +127,8 @@ public final class PullRequestListModel {
     /// for, those come last, newest first, so the rest keep their place. The PRs of one stack
     /// are listed together, from the bottom up, where the first of them would be. While
     /// searching, only those that match are listed, stale ones included, so a search finds
-    /// whatever the list holds; a stack's matches are grouped among themselves.
+    /// whatever the list holds, as are those just merged, in their place by date; a stack's
+    /// matches are grouped among themselves.
     public func pullRequests(in list: PullRequestList, stage: ReviewStage? = nil, includingClosed: Bool = false, includingStale: Bool = false) -> [PullRequestSummary] {
         listing(in: list, stage: stage, includingClosed: includingClosed, includingStale: includingStale).map(\.pullRequest)
     }
@@ -171,12 +172,13 @@ public final class PullRequestListModel {
 
     /// While searching, the merged and closed PRs in `list` that match and ended within
     /// `staleAge`, most recently ended first, so a search finds what the viewer merged lately
-    /// without the lists showing it otherwise. None while the lists show closed PRs anyway.
+    /// without the lists showing it otherwise. Those just merged are listed with the open ones
+    /// instead. None while the lists show closed PRs anyway.
     public func recentlyClosedMatches(in list: PullRequestList, includingClosed: Bool = false) -> [PullRequestSummary] {
         guard isSearching, !includingClosed else { return [] }
         let ended = { (pullRequest: PullRequestSummary) in pullRequest.mergedAt ?? pullRequest.closedAt ?? pullRequest.updatedAt }
         return snapshot[list]
-            .filter { $0.state != .open && now().timeIntervalSince(ended($0)) <= Self.staleAge && matchesSearch($0) }
+            .filter { $0.state != .open && !isJustMerged($0) && now().timeIntervalSince(ended($0)) <= Self.staleAge && matchesSearch($0) }
             .sorted { ended($0) > ended($1) }
     }
 
@@ -704,6 +706,10 @@ public final class PullRequestListModel {
     /// longest quiet, folded away.
     static let longQuietAge: TimeInterval = 6 * staleAge
 
+    /// How long after merging a PR a search still lists it among the open ones, where it was
+    /// just worked on, rather than with the others merged this month.
+    static let justMergedAge: TimeInterval = 48 * 60 * 60
+
     /// Counts the PRs with `ids` as being looked up on GitHub while `body` runs.
     private func checking(_ ids: [String], during body: () async throws -> Void) async rethrows {
         for id in ids { lookingUp[id, default: 0] += 1 }
@@ -712,7 +718,13 @@ public final class PullRequestListModel {
     }
 
     private func listed(in list: PullRequestList, includingClosed: Bool) -> [PullRequestSummary] {
-        includingClosed ? snapshot[list] : snapshot[list].filter { $0.state == .open }
+        includingClosed ? snapshot[list] : snapshot[list].filter { $0.state == .open || isSearching && isJustMerged($0) }
+    }
+
+    /// Whether `pullRequest` merged within `justMergedAge`.
+    func isJustMerged(_ pullRequest: PullRequestSummary) -> Bool {
+        guard pullRequest.state == .merged, let mergedAt = pullRequest.mergedAt else { return false }
+        return now().timeIntervalSince(mergedAt) <= Self.justMergedAge
     }
 
     /// The lists the PR belongs in by what their searches match on: open and by the viewer for

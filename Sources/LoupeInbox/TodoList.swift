@@ -5,10 +5,11 @@ import LoupeModel
 /// recent PRs nearest done first, then their own recent PRs that wait on someone else, apart, then
 /// their own PRs gone quiet, by how long.
 public struct TodoList: Sendable, Equatable {
-    /// Waiting on the viewer's review, longest asked first.
+    /// Waiting on the viewer's review, longest asked first; while searching, those just merged
+    /// lead, newest first.
     public let review: [TodoItem]
     /// The viewer's own recently active PRs with something for them to do, nearest done first,
-    /// then most self-reviewed.
+    /// then most self-reviewed; while searching, those just merged lead, newest first.
     public let yours: [TodoItem]
     /// The viewer's own recently active PRs waiting on reviewers or checks, most self-reviewed
     /// then most recently updated first.
@@ -29,7 +30,8 @@ public struct TodoList: Sendable, Equatable {
 /// viewer's own stacks, the rest of the stack above it, which the row stands for.
 public struct TodoItem: Sendable, Equatable, Identifiable {
     public let pullRequest: PullRequestSummary
-    public let reason: TodoReason
+    /// Nil on a PR just merged, which its state says is done.
+    public let reason: TodoReason?
     /// On the viewer's own PR, what's broken that the reason doesn't already say. It never moves
     /// the PR, whose place is down to what reviewers make of it.
     public let problems: [TodoProblem]
@@ -168,10 +170,14 @@ extension PullRequestListModel {
     /// others can move them on; quieter ones go in a section by how long they've been quiet,
     /// Yours' order then Waiting's. A stack of their PRs is one row, for its lowest listed PR,
     /// ranked and placed by that PR. While searching, only what matches is placed, a stack's
-    /// matches grouped among themselves, so a match above one that doesn't is its own row.
+    /// matches grouped among themselves, so a match above one that doesn't is its own row, and
+    /// those just merged lead Review and Yours, as what was last worked on.
     public func todo() -> TodoList {
         // A search lists stale requests too, which stay out of Review.
         let review = pullRequests(in: .toReview).filter { !isStale($0, in: .toReview) }.compactMap { pullRequest -> TodoItem? in
+            guard pullRequest.state == .open else {
+                return TodoItem(pullRequest: pullRequest, reason: nil, problems: [], list: .toReview, parent: stacks.parent(of: pullRequest), stacked: [])
+            }
             let mark = reviewMark(on: pullRequest, in: .toReview)
             let reason: TodoReason
             if verdict(on: pullRequest, in: .toReview) == nil {
@@ -185,15 +191,16 @@ extension PullRequestListModel {
             return TodoItem(pullRequest: pullRequest, reason: reason, problems: [], list: .toReview, parent: stacks.parent(of: pullRequest), stacked: [])
         }
         .sorted { Self.firstAsked($0.pullRequest) < Self.firstAsked($1.pullRequest) }
+        let (mergedReview, openReview) = (review.filter { $0.reason == nil }, review.filter { $0.reason != nil })
 
         var mine: [TodoItem] = []
         // Quiet PRs have sections of their own here rather than being hidden.
         for listed in listing(in: .mine, includingStale: true) {
-            if listed.depth > 0, let bottom = mine.popLast() {
+            if listed.depth > 0, listed.pullRequest.state == .open, let bottom = mine.popLast() {
                 mine.append(TodoItem(pullRequest: bottom.pullRequest, reason: bottom.reason, problems: bottom.problems, list: .mine, parent: bottom.parent, stacked: bottom.stacked + [listed]))
             } else {
-                let reason = TodoReason(yours: listed.pullRequest)
-                let problems = TodoProblem.all(of: listed.pullRequest, besides: reason)
+                let reason = listed.pullRequest.state == .open ? TodoReason(yours: listed.pullRequest) : nil
+                let problems = reason.map { TodoProblem.all(of: listed.pullRequest, besides: $0) } ?? []
                 mine.append(TodoItem(pullRequest: listed.pullRequest, reason: reason, problems: problems, list: .mine, parent: listed.parent, stacked: []))
             }
         }
@@ -203,9 +210,9 @@ extension PullRequestListModel {
         }
         let recent = quiet[.recently, default: []]
         return TodoList(
-            review: review,
-            yours: nearestDoneFirst(recent.filter { $0.reason.tier != nil }),
-            waiting: nearestDoneFirst(recent.filter { $0.reason.tier == nil }),
+            review: newestMergedFirst(mergedReview) + openReview,
+            yours: newestMergedFirst(recent.filter { $0.reason == nil }) + nearestDoneFirst(recent.filter { $0.reason?.tier != nil }),
+            waiting: nearestDoneFirst(recent.filter { $0.reason != nil && $0.reason?.tier == nil }),
             overAMonth: nearestDoneFirst(quiet[.overAMonth, default: []]),
             overSixMonths: nearestDoneFirst(quiet[.overSixMonths, default: []])
         )
@@ -216,11 +223,16 @@ extension PullRequestListModel {
     private func nearestDoneFirst(_ items: [TodoItem]) -> [TodoItem] {
         let selfReviewed = Dictionary(uniqueKeysWithValues: items.map { ($0.id, selfReview(of: $0.pullRequest)?.fraction ?? 0) })
         return items.sorted { a, b in
-            let (tierA, tierB) = (a.reason.tier ?? Int.max, b.reason.tier ?? Int.max)
+            let (tierA, tierB) = (a.reason?.tier ?? Int.max, b.reason?.tier ?? Int.max)
             guard tierA == tierB else { return tierA < tierB }
             let (reviewedA, reviewedB) = (selfReviewed[a.id, default: 0], selfReviewed[b.id, default: 0])
             return reviewedA == reviewedB ? a.pullRequest.updatedAt > b.pullRequest.updatedAt : reviewedA > reviewedB
         }
+    }
+
+    /// Those just merged, most recently merged first.
+    private func newestMergedFirst(_ items: [TodoItem]) -> [TodoItem] {
+        items.sorted { ($0.pullRequest.mergedAt ?? .distantPast) > ($1.pullRequest.mergedAt ?? .distantPast) }
     }
 
     /// When the viewer was first asked to review the PR, as far as known.

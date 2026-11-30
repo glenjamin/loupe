@@ -60,7 +60,7 @@ struct ListSearchTests {
         #expect(model.pullRequests(in: .toReview).map(\.id) == [reviewing], "by rowan-ashby")
     }
 
-    @Test func aSearchAlsoFindsWhatTheViewerMergedOrClosedThisMonth() async throws {
+    @Test func aSearchAlsoFindsWhatTheViewerMergedOrClosedThisMonthKeepingTheJustMergedInPlace() async throws {
         let github = try FakeGitHub(fixture: "pr-list.json")
         let clock = SearchClock(at: .now)
         let model = try searchModel(github, now: { clock.now })
@@ -79,11 +79,18 @@ struct ListSearchTests {
 
         model.searchText = "tidy login"
 
-        #expect(model.pullRequests(in: .mine).map(\.id) == [open], "the open matches stay as they were")
-        #expect(model.recentlyClosedMatches(in: .mine).map(\.id) == [merged, closed], "most recently ended first")
+        #expect(model.pullRequests(in: .mine).map(\.id) == [merged, open], "just merged, it keeps its place among the open ones by date")
+        #expect(model.todo().yours.map(\.id) == [merged], "and leads Yours")
+        #expect(model.todo().yours.first?.reason == nil, "its state says it's done")
+        #expect(model.recentlyClosedMatches(in: .mine).map(\.id) == [closed])
         #expect(model.recentlyClosedMatches(in: .mine, includingClosed: true).isEmpty, "listed with the rest when closed PRs are shown")
 
-        clock.now += 31 * day
+        clock.now += 3 * day
+        #expect(model.pullRequests(in: .mine).map(\.id) == [open], "the open matches as they were")
+        #expect(model.todo().yours.isEmpty)
+        #expect(model.recentlyClosedMatches(in: .mine).map(\.id) == [merged, closed], "most recently ended first")
+
+        clock.now += 28 * day
         #expect(model.recentlyClosedMatches(in: .mine).isEmpty, "a month after they ended")
     }
 
