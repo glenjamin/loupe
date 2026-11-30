@@ -294,7 +294,7 @@ private final class TabStripItemView: NSView {
 
     private let isLists: Bool
     private let titleLabel = label(font: .boldSystemFont(ofSize: 12), colour: .labelColor)
-    private let statusLabel = label(font: .systemFont(ofSize: 12), colour: .secondaryLabelColor)
+    private let statusLabel = label(font: .systemFont(ofSize: 12, weight: .semibold), colour: .secondaryLabelColor)
     private let subtitleLabel = label(font: .systemFont(ofSize: 11), colour: .secondaryLabelColor)
     private let icon = NSImageView()
     private let spinner = NSProgressIndicator()
