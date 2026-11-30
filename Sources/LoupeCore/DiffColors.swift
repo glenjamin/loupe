@@ -11,6 +11,8 @@ public enum DiffColors {
     public static let attentionText = dynamic(light: (0x9A, 0x67, 0x00, 1), dark: (0xD2, 0x99, 0x22, 1))
     public static let severeText = dynamic(light: (0xBC, 0x4C, 0x00, 1), dark: (0xDB, 0x6D, 0x28, 1))
     public static let accentText = dynamic(light: (0x09, 0x69, 0xDA, 1), dark: (0x44, 0x93, 0xF8, 1))
+    /// An open PR's status: aqua, between the accent's blue and approval's green yet clear of both.
+    public static let openText = dynamic(light: (0x0B, 0x8A, 0x8F, 1), dark: (0x5F, 0xD8, 0xD6, 1))
     /// Two greys for quiet text, the muted one stronger than the subtle one in either appearance.
     public static let mutedText = dynamic(light: (0x59, 0x63, 0x6E, 1), dark: (0x91, 0x98, 0xA1, 1))
     public static let subtleText = dynamic(light: (0x8C, 0x95, 0x9F, 1), dark: (0x6E, 0x76, 0x81, 1))

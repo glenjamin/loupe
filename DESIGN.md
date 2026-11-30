@@ -1253,3 +1253,7 @@ A link's text often hides where it goes ("this doc", "here"), and the pages have
 ### Tabs can be dragged along the strip to reorder them
 
 Tabs open in the order the PRs were met, which rarely matches how they're worked through. Dragging a tab moves it with the pointer, the tabs it passes sliding into the gap as in a browser, and the order is stored, so it lasts to the next launch. The mouse-down still selects the tab, so a drag shows the tab being moved. A tab can't be dragged out into a window of its own, as the app keeps one window; the lists button stays first.
+
+### An open PR's status is light aqua
+
+The accent's blue read as too blue beside the other statuses. Glen wanted something between blue and green, and picked light aqua from samples: teal-cyan still read as blue, and teal or sea green came too close to Approved's green, above all as the dot a narrow tab shrinks to. It's its own colour rather than the accent, so links and the like keep their blue.

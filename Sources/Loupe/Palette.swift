@@ -51,7 +51,7 @@ enum PullRequestStatus: Equatable {
     /// Distinct for each status, as a narrow tab shows only a dot of it.
     var colour: NSColor {
         switch self {
-        case .open: DiffColors.accentText
+        case .open: DiffColors.openText
         case .draft: DiffColors.subtleText
         case .conflicts: DiffColors.dangerText
         case .changesRequested: DiffColors.severeText
