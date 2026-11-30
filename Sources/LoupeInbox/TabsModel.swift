@@ -15,7 +15,9 @@ public final class TabsModel {
     /// links to PRs still being looked up.
     public private(set) var items: [TabItem] = []
     /// Nil when the PR lists are shown.
-    public private(set) var selected: String?
+    public private(set) var selected: String? {
+        didSet { markFront() }
+    }
     /// Shows the PR's tab; set by the app.
     public var show: @MainActor (String) -> Void = { _ in }
     /// How the open PRs learn they've changed on GitHub.
@@ -78,6 +80,7 @@ public final class TabsModel {
         } catch {
             log("Couldn't restore open tabs: \(error)")
         }
+        markFront()
         lists.onOpen = { [weak self] in self?.open($0) }
         lists.onCheckoutFoldersChosen = { [weak self] in await self?.retryMissingCheckouts() }
     }
@@ -369,6 +372,7 @@ public final class TabsModel {
         let wasShown = selected == pending.id
         if tab(id: found.id) == nil {
             items[index] = .pullRequest(makeTab(found))
+            markFront()
         } else {
             // Already open, as when the link named the repo by an old name.
             items.remove(at: index)
@@ -384,6 +388,11 @@ public final class TabsModel {
     private func land(on target: PullRequestLink.Target?, inTab id: String) -> Task<Void, Never>? {
         guard let target, let tab = tab(id: id) else { return nil }
         return Task { await tab.land(on: target) }
+    }
+
+    /// Tells each tab whether it's the one shown.
+    private func markFront() {
+        for tab in tabs where tab.isFront != (tab.id == selected) { tab.isFront = tab.id == selected }
     }
 
     private func makeTab(_ pullRequest: PullRequestSummary) -> PullRequestTab {

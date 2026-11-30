@@ -392,7 +392,7 @@ actor FakeConversations {
     /// Submits a review of the PR by the user with `login`, which ends its timeline, becomes
     /// their latest and answers any request of them, as on GitHub. The viewer's is also the PR's
     /// `viewerLatestReview`, made against the PR's head `commit`.
-    func review(_ state: String, by login: String, on id: String, commit: String? = nil) throws {
+    func review(_ state: String, by login: String, on id: String, commit: String? = nil, bodyHTML: String = "") throws {
         let user = try self.user(login)
         var node = try require(nodes[id])
         var reviews = ((node["latestReviews"] as? [String: Any])?["nodes"] as? [[String: Any]]) ?? []
@@ -411,7 +411,7 @@ actor FakeConversations {
             "id": "PRR_fake_\(index)",
             "databaseId": 900_000 + index,
             "state": state,
-            "bodyHTML": "",
+            "bodyHTML": bodyHTML,
             "createdAt": Date.now.formatted(.iso8601),
             "submittedAt": Date.now.formatted(.iso8601),
             "viewerCanUpdate": login == FakeGitHub.viewer,

@@ -34,6 +34,35 @@ struct ConversationTests {
         #expect(!tab.opensConversationAtEnd, "an approval no longer stands")
     }
 
+    @Test func whatOthersSayWhileTheConversationIsntShownIsCountedUntilItsRead() async throws {
+        let app = try await ConversationApp()
+        let (tab, pullRequest) = try await app.openMine()
+        #expect(tab.newInConversation == 0, "read, as the tab opened on it")
+
+        tab.section = .files
+        try await app.conversations.review("APPROVED", by: "jules-hollis", on: pullRequest.id, bodyHTML: "<p>Looks good, one nit</p>")
+        _ = try await app.conversations.startThread(on: pullRequest.id, path: "app.go", line: 3, body: "Nit: rename this", by: "jules-hollis")
+        try await app.conversations.review("APPROVED", by: "eharcourt", on: pullRequest.id)
+        await app.conversations.comment("<p>Will do</p>", on: pullRequest.id, by: FakeGitHub.viewer)
+        try await app.followActivity(on: pullRequest, in: tab)
+        #expect(tab.newInConversation == 2, "the summary and the inline comment; not a bare approval, nor the viewer's own")
+
+        tab.section = .conversation
+        #expect(tab.newInConversation == 0)
+
+        // Still on its conversation, but behind another tab.
+        app.tabs.open(app.toReview[0])
+        await app.conversations.comment("<p>Ping</p>", on: pullRequest.id, by: "jules-hollis", at: .now + 60)
+        try await app.followActivity(on: pullRequest, in: tab)
+        #expect(tab.newInConversation == 1)
+
+        let nextRun = try app.relaunch()
+        let reopened = try #require(nextRun.tab(id: pullRequest.id))
+        #expect(reopened.newInConversation == 1, "what was read is remembered")
+        nextRun.select(pullRequest.id)
+        #expect(reopened.newInConversation == 0)
+    }
+
     @Test func openingAPullRequestFetchesItsWholeTimelineAndStoresIt() async throws {
         let app = try await ConversationApp()
         let pullRequest = app.toReview[0]

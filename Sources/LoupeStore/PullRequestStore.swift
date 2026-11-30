@@ -698,6 +698,14 @@ public struct PullRequestStore: Sendable {
                 t.primaryKey(["pullRequestId", "position"])
             }
         }
+        // The newest activity in each PR's conversation the viewer has had it open for, apart
+        // from the PR's row so it outlasts the PR leaving the lists.
+        migrator.registerMigration("Conversation seen") { db in
+            try db.create(table: "conversationSeen") { t in
+                t.primaryKey("pullRequestId", .text)
+                t.column("seenUpTo", .datetime).notNull()
+            }
+        }
         return migrator
     }
 

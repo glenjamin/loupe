@@ -274,13 +274,25 @@ struct ConversationRow: View {
     var body: some View {
         let isShown = tab.shownSection == .conversation
         HStack(spacing: 4) {
+            let new = isShown ? 0 : tab.newInConversation
             Button { tab.section = .conversation } label: {
-                Label("Conversation", systemImage: "bubble.left.and.bubble.right")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                HStack(spacing: 6) {
+                    Label("Conversation", systemImage: "bubble.left.and.bubble.right")
+                    if new > 0 {
+                        Text(verbatim: "\(new) new")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(Color.accentColor, in: Capsule())
+                            .accessibilityIdentifier("conversation-new")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Show the conversation (⌃1)")
+            .help(new > 0 ? "Show the conversation, with \(new) new from others since you last read it (⌃1)" : "Show the conversation (⌃1)")
             .accessibilityAddTraits(isShown ? .isSelected : [])
             .background(ConversationRowMarker())
             if isShown, tab.canEditDescription {

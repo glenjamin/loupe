@@ -28,9 +28,19 @@ public final class PullRequestTab: Identifiable {
     public private(set) var viewedStateError: String?
     /// Which of the PR's tabs is shown, kept while the window lives. A PR opens on its
     /// conversation, which says what it's for before its changes do.
-    public var section = ReviewSection.conversation
+    public var section = ReviewSection.conversation {
+        didSet { noteConversationSeen() }
+    }
+    /// Whether this is the tab shown in the window; set by the tabs.
+    public var isFront = false {
+        didSet { noteConversationSeen() }
+    }
     /// The PR's conversation: as stored when the tab opened, then as GitHub says once asked.
-    public internal(set) var conversation: Conversation?
+    public internal(set) var conversation: Conversation? {
+        didSet { noteConversationSeen() }
+    }
+    /// The newest activity in the conversation the viewer has had it open for.
+    private var conversationSeenUpTo: Date?
     /// Why the conversation couldn't be fetched last time it was asked for.
     public private(set) var conversationError: String?
     public private(set) var isFetchingConversation = false
@@ -231,6 +241,11 @@ public final class PullRequestTab: Identifiable {
         markdown = MarkdownPreviews(client: client, differ: differ)
         images = ImagePreviews(differ: differ)
         contextExpansions = ContextExpansions(differ: differ)
+        do {
+            conversationSeenUpTo = try store.conversationSeen(of: id)
+        } catch {
+            log("Couldn't read when \(opened.repository)#\(opened.number)'s conversation was last read: \(error)")
+        }
         do {
             lastOpened = try store.seenHead(of: id)
         } catch {
@@ -1263,6 +1278,12 @@ public final class PullRequestTab: Identifiable {
         }
     }
 
+    /// Comments and reviews from others since the viewer last had the conversation open, so a
+    /// review left while they're in the diff isn't missed.
+    public var newInConversation: Int {
+        conversation?.newActivity(since: conversationSeenUpTo, viewer: viewerLogin) ?? 0
+    }
+
     /// Shows Terraform Cloud's plans in place of the diff or conversation, if there are any.
     public func showTerraform() {
         if !terraformPlans.isEmpty { section = .terraform }
@@ -1676,6 +1697,22 @@ public final class PullRequestTab: Identifiable {
             await findDependencies()
         } catch {
             phase = .failed(error.localizedDescription)
+        }
+    }
+
+    /// Moves the conversation's read mark up to its newest activity while it's in front, for
+    /// next launch as well.
+    private func noteConversationSeen() {
+        guard isFront, shownSection == .conversation, let latest = conversation?.latestActivity,
+              latest > conversationSeenUpTo ?? .distantPast
+        else { return }
+        conversationSeenUpTo = latest
+        Task { [store, id, title] in
+            do {
+                try await store.recordConversationSeen(upTo: latest, of: id)
+            } catch {
+                log("Couldn't record reading the conversation of \(title): \(error)")
+            }
         }
     }
 }

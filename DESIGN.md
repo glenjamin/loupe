@@ -1257,3 +1257,9 @@ Tabs open in the order the PRs were met, which rarely matches how they're worked
 ### An open PR's status is light aqua
 
 The accent's blue read as too blue beside the other statuses. Glen wanted something between blue and green, and picked light aqua from samples: teal-cyan still read as blue, and teal or sea green came too close to Approved's green, above all as the dot a narrow tab shrinks to. It's its own colour rather than the accent, so links and the like keep their blue.
+
+### The Conversation row counts what others have said since it was last read
+
+An approval with comments was easy to miss from the diff: the header's tick looks the same with or without them, and the summary is only in the conversation. So while the conversation isn't shown, its sidebar row says "N new": comments, reviews with a summary, and thread comments, inline or replies, by anyone but the viewer, since they last had the conversation in front. A bare approval or request for changes isn't counted, as the header already shows it, nor are commits and other events. Glen chose this over marking the reviewer in the header, changing TODO's reason or a note by Merge.
+
+What's been read is the newest activity in the conversation while its tab is shown on it, stored per PR so it lasts to the next launch and past the PR leaving the lists. It's GitHub's time of the newest thing shown rather than the local clock, so a fetch that lands later doesn't mark unseen comments read. A PR never read in Loupe counts from the viewer's own last word in it, as that's what they've yet to read.

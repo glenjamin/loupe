@@ -114,6 +114,19 @@ extension PullRequestStore {
         }
     }
 
+    /// Records `date` as the newest activity in the PR's conversation the viewer has had it open
+    /// for, so what comes after can be counted as new.
+    public func recordConversationSeen(upTo date: Date, of pullRequestId: String) async throws {
+        try await database.write { db in
+            try ConversationSeenRow(pullRequestId: pullRequestId, seenUpTo: date).upsert(db)
+        }
+    }
+
+    /// The newest activity in the PR's conversation the viewer has had it open for; nil if never.
+    public func conversationSeen(of pullRequestId: String) throws -> Date? {
+        try database.read { db in try ConversationSeenRow.fetchOne(db, key: pullRequestId)?.seenUpTo }
+    }
+
     /// How far the review of each PR whose diff has been produced has got, by PR id.
     public func reviewProgress() throws -> [String: ReviewProgress] {
         try database.read { db in
@@ -173,6 +186,13 @@ private struct SeenHeadRow: Codable, FetchableRecord, PersistableRecord {
     let pullRequestId: String
     let headRefOid: String
     let seenAt: Date
+}
+
+private struct ConversationSeenRow: Codable, FetchableRecord, PersistableRecord {
+    static let databaseTableName = "conversationSeen"
+
+    let pullRequestId: String
+    let seenUpTo: Date
 }
 
 private struct DiffFileRow: Codable, FetchableRecord, PersistableRecord {
