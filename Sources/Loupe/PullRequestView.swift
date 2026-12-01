@@ -1431,7 +1431,7 @@ struct ReviewLineCounts: View {
 
     var body: some View {
         if file.additions == 0 && file.deletions == 0 {
-            Text(file.isBinary ? "binary" : file.isWhitespaceOnly ? "whitespace" : file.change.summary)
+            Text(file.isBinary ? "binary" : file.isWhitespaceOnly ? (file.hidesFormatting ? "formatting" : "whitespace") : file.change.summary)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         } else {

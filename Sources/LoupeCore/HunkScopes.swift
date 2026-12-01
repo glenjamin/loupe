@@ -144,7 +144,8 @@ private extension FileDiff {
             guard hunk.oldLines.contains(line) else { continue }
             var next = hunk.newLines.lowerBound
             for diffLine in hunk.lines {
-                if diffLine.oldLine == line { return diffLine.newLine ?? (endingAt ? next - 1 : next) }
+                // An old line hiding formatting joined into a later row is shown as that row.
+                if let old = diffLine.oldLine, old >= line { return diffLine.newLine ?? (endingAt ? next - 1 : next) }
                 if let new = diffLine.newLine { next = new + 1 }
             }
         }

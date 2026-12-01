@@ -4,8 +4,8 @@ import Foundation
 /// theirs, so a run against the fixtures can diff those PRs, list their commits and lay their
 /// review threads: atrium #2928, awaiting the viewer's review, whose conversation is the one
 /// `FakeConversations` serves, with its threads' files, and which conflicts with master, moved on
-/// since; and the viewer's own gazette #272, a change in the middle of a method, and #273,
-/// stacked on it. Each checkout is `<directory>/<name>`, as the app looks for one, its
+/// since; the viewer's own gazette #272, a change in the middle of a method, and #273,
+/// stacked on it; and rewind #185, which reformats as it changes. Each checkout is `<directory>/<name>`, as the app looks for one, its
 /// origin and the contributor's clone beside it under `.origins`, and what each PR's branch holds
 /// is written to `branches.json` for `FixtureGitHub` to serve. Every commit has the same date,
 /// so a build always makes the same oids.
@@ -14,7 +14,8 @@ public enum FixtureCheckouts {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         async let atrium = buildAtrium(in: directory)
         async let gazette = buildGazette(in: directory)
-        let branches = try await atrium + gazette
+        async let rewind = buildRewind(in: directory)
+        let branches = try await atrium + gazette + rewind
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(branches).write(to: directory.appending(path: manifest))
@@ -97,6 +98,24 @@ public enum FixtureCheckouts {
         ]
     }
 
+    /// #185 runs prettier over what it touches: its quotes, trailing commas and wrapping change
+    /// beside a real change in each file, and a comment's words change.
+    private static func buildRewind(in directory: URL) async throws -> [Branch] {
+        let repo = try await repository("tamarinworks/rewind", in: directory, branch: "master", files: [
+            "README.md": "# rewind\n\nReplays recorded sessions.\n",
+            "tsup.config.ts": tsupConfig(target: nil),
+            "src/build.ts": buildScript(target: nil),
+        ])
+        let master = try await repo.git(["rev-parse", "HEAD"], in: repo.contributorDirectory)
+        try await repo.switchTo("target-node-24-build", creatingFrom: "master")
+        let targeted = try await repo.commit([
+            "tsup.config.ts": tsupConfig(target: "node24"),
+            "src/build.ts": buildScript(target: "Node 24"),
+        ], message: "Target Node 24 in the build to transpile less")
+        try await repo.push(asPullRequest: 185)
+        return [try branch("tamarinworks/rewind", 185, base: master, commits: [targeted])]
+    }
+
     private static func repository(_ name: String, in directory: URL, branch: String, files: [String: String?]) async throws -> FakeRepository {
         let short = try require(name.split(separator: "/").last.map(String.init))
         return try await FakeRepository(
@@ -110,6 +129,21 @@ public enum FixtureCheckouts {
     private static func branch(_ repository: String, _ number: Int, base: String, commits: [String], conflicting: Bool = false) throws -> Branch {
         Branch(repository: repository, number: number, base: base, commits: commits, committedAt: try Date(committedAt, strategy: .iso8601), conflicting: conflicting)
     }
+}
+
+/// rewind's build config, as prettier writes it once it names a `target`.
+private func tsupConfig(target: String?) -> String {
+    guard let target else {
+        return "import { defineConfig } from \"tsup\";\n\nexport default defineConfig({\n  entry: ['src/index.ts', 'src/cli.ts'],\n  format: ['cjs', 'esm'],\n  sourcemap: true,\n  clean: true\n});\n"
+    }
+    return "import { defineConfig } from \"tsup\";\n\nexport default defineConfig({\n  entry: [\"src/index.ts\", \"src/cli.ts\"],\n  format: [\"cjs\", \"esm\"],\n  sourcemap: true,\n  clean: true,\n  target: \"\(target)\",\n});\n"
+}
+
+/// rewind's build of each entry, rewrapped by prettier once it names the Node it targets.
+private func buildScript(target: String?) -> String {
+    let call = "  return Promise.all(entries.map((entry) => build(entry, { ...options, keepComments: true })))\n"
+    let wrapped = "  return Promise.all(\n    entries.map((entry) => build(entry, { ...options, keepComments: true })),\n  );\n"
+    return "import { build } from \"./esbuild\";\n\n// Builds each entry for \(target ?? "the current Node"), keeping its comments.\nexport async function buildAll(entries: string[], options: Options) {\n" + (target == nil ? call : wrapped) + "}\n"
 }
 
 /// gazette's panel cache. #272 has `Write` skip a panel the cache already holds, partway

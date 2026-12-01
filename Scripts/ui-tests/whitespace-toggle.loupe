@@ -1,21 +1,22 @@
-# The file header's Hide whitespace toggle flips the PR's setting when clicked, and View ▸ Hide
-# Whitespace's ⌃⌘H flips it too, the toggle following. It's tinted under the pointer, and the
-# snaps are taken with the pointer off it so that tint doesn't count as on or off.
+# The file header's Hide whitespace and formatting toggle flips the PR's setting when clicked,
+# and View ▸ Hide Whitespace and Formatting's ⌃⌘H flips it too, the toggle following. It's tinted
+# under the pointer, and the snaps are taken with the pointer off it so that tint doesn't count
+# as on or off.
 wait settled
 open tamarinworks/atrium#2928
 wait settled
 click image #doc
-wait until checkbox "Hide whitespace" in #file-header
-expect checkbox "Hide whitespace" has value "0"
+wait until checkbox "Hide whitespace and formatting" in #file-header
+expect checkbox "Hide whitespace and formatting" has value "0"
 unhover
 snap whitespace-shown #file-header
 
-hover checkbox "Hide whitespace" in #file-header
+hover checkbox "Hide whitespace and formatting" in #file-header
 snap whitespace-hovered #file-header
 expect-different whitespace-shown whitespace-hovered
 
-click checkbox "Hide whitespace" in #file-header
-expect checkbox "Hide whitespace" has value "1"
+click checkbox "Hide whitespace and formatting" in #file-header
+expect checkbox "Hide whitespace and formatting" has value "1"
 unhover
 snap whitespace-hidden #file-header
 expect-different whitespace-shown whitespace-hidden
@@ -23,16 +24,16 @@ expect-different whitespace-hovered whitespace-hidden
 # The diff takes no clicks until the one without whitespace has replaced it.
 wait settled
 
-click checkbox "Hide whitespace" in #file-header
-expect checkbox "Hide whitespace" has value "0"
+click checkbox "Hide whitespace and formatting" in #file-header
+expect checkbox "Hide whitespace and formatting" has value "0"
 unhover
 snap whitespace-shown-again #file-header
 expect-same whitespace-shown whitespace-shown-again
 
 press ctrl+cmd+h
-expect checkbox "Hide whitespace" has value "1"
+expect checkbox "Hide whitespace and formatting" has value "1"
 snap whitespace-hidden-by-key #file-header
 expect-same whitespace-hidden whitespace-hidden-by-key
 
 press ctrl+cmd+h
-expect checkbox "Hide whitespace" has value "0"
+expect checkbox "Hide whitespace and formatting" has value "0"

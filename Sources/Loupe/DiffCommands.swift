@@ -37,12 +37,12 @@ struct DiffCommands: Commands {
             Toggle("Wrap Lines", isOn: $wrapLines)
                 .keyboardShortcut(.wrapLines)
             // The shown PR's alone: whether it helps depends on the PR.
-            Toggle("Hide Whitespace", isOn: Binding(get: { tab?.hidesWhitespace ?? false }, set: { hides in
+            Toggle("Hide Whitespace and Formatting", isOn: Binding(get: { tab?.hidesWhitespace ?? false }, set: { hides in
                 if let tab { Task { await tab.setHidesWhitespace(hides) } }
             }))
                 .keyboardShortcut(.hideWhitespace)
                 .disabled(tab == nil)
-            // The shown PR's alone, as Hide Whitespace is.
+            // The shown PR's alone, as Hide Whitespace and Formatting is.
             Picker("Order Files", selection: Binding(get: { tab?.fileOrder ?? .directories }, set: { order in
                 if let tab { Task { await tab.setFileOrder(order) } }
             })) {

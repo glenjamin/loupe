@@ -207,13 +207,13 @@ extension PullRequestTab {
         var elsewhere: [ReviewThread] = []
         let threads = target.isOnHead ? placedThreads : (conversation?.threads ?? []).filter { $0.originalCommitOid == target.commitOid }
         for thread in threads where thread.path == file.path {
-            guard let lines = placedLines(of: thread), file.has(lines.upperBound, on: thread.side),
+            guard let lines = placedLines(of: thread), let line = file.shownLine(lines.upperBound, on: thread.side),
                   target.takesDeletedLines || thread.side == .right
             else {
                 if target.isWholePullRequest { elsewhere.append(thread) }
                 continue
             }
-            let (side, line) = (DiffAnchor.Side(thread.side), lines.upperBound)
+            let side = DiffAnchor.Side(thread.side)
             if let index = anchored.firstIndex(where: { $0.side == side && $0.line == line }) {
                 anchored[index].threads.append(thread)
             } else {
@@ -535,9 +535,14 @@ private extension [ReviewThread] {
 extension FileDiff {
     /// Whether a row of the diff has `line` on `side`: the new side for RIGHT, the old for LEFT.
     func has(_ line: Int, on side: ReviewThread.Side) -> Bool {
-        hunks.contains { hunk in
-            hunk.lines.contains { (side == .right ? $0.newLine : $0.oldLine) == line }
-        }
+        shownLine(line, on: side) != nil
+    }
+
+    /// The number on `side` of the row a thread on `line` goes under, if the diff shows it: an
+    /// old line that hiding formatting joined into a later row goes under that row.
+    func shownLine(_ line: Int, on side: ReviewThread.Side) -> Int? {
+        guard side == .right else { return shownOldLine(line) }
+        return hunks.contains { $0.lines.contains { $0.newLine == line } } ? line : nil
     }
 
     /// The rows from `start` to `end`, in order, when both are in one hunk with `start` first.

@@ -110,10 +110,11 @@ public extension FileDiff {
 public extension Hunk {
     /// The new file's lines this hunk covers. An empty side is placed after the line its
     /// header's start names, as git writes it.
-    var newLines: Range<Int> { Self.span(start: newStart, count: lines.count { $0.newLine != nil }) }
+    var newLines: Range<Int> { Self.span(start: newStart, numbers: lines.compactMap(\.newLine)) }
 
-    /// The old file's lines this hunk covers.
-    var oldLines: Range<Int> { Self.span(start: oldStart, count: lines.count { $0.oldLine != nil }) }
+    /// The old file's lines this hunk covers, from its first row's to its last's: hiding
+    /// formatting can show several old lines as one row.
+    var oldLines: Range<Int> { Self.span(start: oldStart, numbers: lines.compactMap(\.oldLine)) }
 }
 
 private extension FileDiff {
@@ -125,12 +126,7 @@ private extension FileDiff {
     }
 }
 
-private extension Hunk {
-    static func span(start: Int, count: Int) -> Range<Int> {
-        let first = count == 0 ? start + 1 : start
-        return first..<first + count
-    }
-
+extension Hunk {
     /// Recounts the header's ranges from the lines, keeping its function context, in git's
     /// form, which leaves out a count of one.
     mutating func reheader() {
@@ -139,6 +135,11 @@ private extension Hunk {
         oldStart = old.first ?? oldLines.lowerBound - 1
         newStart = new.first ?? newLines.lowerBound - 1
         func range(_ start: Int, _ count: Int) -> String { count == 1 ? "\(start)" : "\(start),\(count)" }
-        header = "@@ -\(range(oldStart, old.count)) +\(range(newStart, new.count)) @@" + section
+        header = "@@ -\(range(oldStart, oldLines.count)) +\(range(newStart, newLines.count)) @@" + section
+    }
+
+    private static func span(start: Int, numbers: [Int]) -> Range<Int> {
+        guard let first = numbers.first, let last = numbers.last else { return start + 1..<start + 1 }
+        return first..<last + 1
     }
 }

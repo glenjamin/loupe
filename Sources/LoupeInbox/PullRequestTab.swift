@@ -653,12 +653,14 @@ public final class PullRequestTab: Identifiable {
 
     /// The changes over `range`. Ignoring whitespace, git leaves out the files only whitespace
     /// changed in, so the files are taken from the diff with whitespace (made alongside, and
-    /// kept, unless it's known already), with the hunks of the diff without.
+    /// kept, unless it's known already), with the hunks of the diff without, and those changes
+    /// that only reformat code are hidden too.
     private func changes(of range: DiffRange, ignoringWhitespace: Bool, in review: ReviewDiff, checkout: URL) async -> DiffState<ReviewChanges> {
         let differ = differ
         func diffed(ignoringWhitespace: Bool) async throws -> ReviewChanges {
             let diff = try await differ.diff(range, ignoringWhitespace: ignoringWhitespace, in: checkout)
-            let files = await Task.detached { DiffParser.parse(diff.text) }.value
+            var files = await Task.detached { DiffParser.parse(diff.text) }.value
+            if ignoringWhitespace { files = await hidingFormatting(in: files, at: range.head, differ: differ, checkout: checkout) }
             return ReviewChanges(files: files, hidden: diff.hidden)
         }
         do {
@@ -1942,6 +1944,17 @@ private enum StackMergeError: Error, Equatable, LocalizedError {
 
 private func log(_ message: String) {
     FileHandle.standardError.write(Data("\(message)\n".utf8))
+}
+
+/// `files` with the changes that only reformat code shown unchanged, reading at `head` only the
+/// files that may have some, all with one git, and parsing them off the main actor. A file that
+/// can't be read is left as it is, rather than failing the diff.
+private func hidingFormatting(in files: [FileDiff], at head: String, differ: PullRequestDiffer, checkout: URL) async -> [FileDiff] {
+    let paths = files.filter(\.mayHaveFormattingChanges).map(\.path)
+    guard !paths.isEmpty, let texts = try? await differ.contents(of: paths, at: head, in: checkout, limit: FileDiff.formattingLimit) else { return files }
+    return await Task.detached(priority: .userInitiated) {
+        files.map { file in texts[file.path].map(file.hidingFormatting) ?? file }
+    }.value
 }
 
 /// Whether dependencies are still to be found: not asked for yet, or being found.

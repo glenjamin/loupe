@@ -168,8 +168,10 @@ public struct RenderedDiff {
             let enclosing = syntax == nil ? nil : enclosingLine(of: hunk)
             var newSide = SyntaxPlan.Side(context: enclosing)
             var oldSide = SyntaxPlan.Side(context: enclosing)
-            for line in hunk.lines {
-                let numbers = pad(line.oldLine, width) + "  " + pad(line.newLine, width) + "  "
+            for (position, line) in hunk.lines.enumerated() {
+                // Hiding formatting can show one old line as several rows; it's numbered once.
+                let repeatsOld = position > 0 && line.oldLine != nil && hunk.lines[position - 1].oldLine == line.oldLine
+                let numbers = pad(repeatsOld ? nil : line.oldLine, width) + "  " + pad(line.newLine, width) + "  "
                 let body = displayText(line)
                 let trailer = line.missingNewline ? MissingNewlines.indicator : ""
                 var mark: MoveMark?
@@ -199,7 +201,8 @@ public struct RenderedDiff {
                     if line.newLine != nil { newSide.append(line.text, mappedTo: code.target, length: code.length) }
                     if line.oldLine != nil { oldSide.append(line.text, mappedTo: line.isDeletion ? code.target : nil, length: code.length) }
                 }
-                for block in unplaced.take(after: line) { addBlockRow(block) }
+                let oldContinues = position + 1 < hunk.lines.count && line.oldLine != nil && hunk.lines[position + 1].oldLine == line.oldLine
+                for block in unplaced.take(after: line, oldContinues: oldContinues) { addBlockRow(block) }
             }
             syntax?.sides += [newSide, oldSide]
             for (old, new) in modifiedPairs(hunk.lines) {
@@ -530,11 +533,12 @@ private struct BlockQueue {
         }
     }
 
-    /// The blocks to go under `line`: those on its new number, then those on its old number.
-    mutating func take(after line: DiffLine) -> [DiffBlock] {
+    /// The blocks to go under `line`: those on its new number, then those on its old number,
+    /// unless the old line `oldContinues` onto the next row, under which they go instead.
+    mutating func take(after line: DiffLine, oldContinues: Bool) -> [DiffBlock] {
         var taken: [DiffBlock] = []
         if let new = line.newLine, let blocks = right.removeValue(forKey: new) { taken += blocks }
-        if let old = line.oldLine, let blocks = left.removeValue(forKey: old) { taken += blocks }
+        if !oldContinues, let old = line.oldLine, let blocks = left.removeValue(forKey: old) { taken += blocks }
         placed.formUnion(taken.map(\.id))
         return taken
     }

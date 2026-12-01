@@ -26,15 +26,19 @@ public struct FileDiff: Sendable, Identifiable {
     /// Set when the file was diffed ignoring changes to whitespace: the lines it adds and
     /// deletes counting them, which tell a file only whitespace changed in from one unchanged.
     public var countsWithWhitespace: LineTotals?
+    /// Whether some of its changes, as well as whitespace, are shown unchanged as only
+    /// reformatting code.
+    public var hidesFormatting: Bool
 
     public var id: String { path }
 
-    public init(path: String, change: Change, isBinary: Bool, hunks: [Hunk], countsWithWhitespace: LineTotals? = nil) {
+    public init(path: String, change: Change, isBinary: Bool, hunks: [Hunk], countsWithWhitespace: LineTotals? = nil, hidesFormatting: Bool = false) {
         self.path = path
         self.change = change
         self.isBinary = isBinary
         self.hunks = hunks
         self.countsWithWhitespace = countsWithWhitespace
+        self.hidesFormatting = hidesFormatting
     }
 
     /// The lines shown added and deleted, so hiding whitespace leaves its changes uncounted.
@@ -44,7 +48,7 @@ public struct FileDiff: Sendable, Identifiable {
     /// Whether the file was diffed ignoring changes to whitespace.
     public var ignoresWhitespace: Bool { countsWithWhitespace != nil }
 
-    /// Whether ignoring whitespace left none of the file's changed lines to show.
+    /// Whether ignoring whitespace, and formatting, left none of the file's changed lines to show.
     public var isWhitespaceOnly: Bool {
         guard let countsWithWhitespace else { return false }
         return hunks.isEmpty && countsWithWhitespace.additions + countsWithWhitespace.deletions > 0
@@ -54,7 +58,19 @@ public struct FileDiff: Sendable, Identifiable {
     /// when git found nothing but whitespace changed in it. Keeps this diff's path and change, so
     /// the file list holds the same files either way.
     public func ignoringWhitespace(as ignoring: FileDiff?) -> FileDiff {
-        FileDiff(path: path, change: change, isBinary: isBinary, hunks: ignoring?.hunks ?? [], countsWithWhitespace: LineTotals(additions: additions, deletions: deletions))
+        FileDiff(
+            path: path, change: change, isBinary: isBinary, hunks: ignoring?.hunks ?? [],
+            countsWithWhitespace: LineTotals(additions: additions, deletions: deletions), hidesFormatting: ignoring?.hidesFormatting ?? false
+        )
+    }
+
+    /// The old line number of the row showing old `line`: its own, or where hiding formatting
+    /// showed several old lines as fewer rows, the row of the last of them. Nil when no row has it.
+    public func shownOldLine(_ line: Int) -> Int? {
+        for hunk in hunks where hunk.oldLines.contains(line) {
+            if let row = hunk.lines.first(where: { ($0.oldLine ?? 0) >= line }) { return row.oldLine }
+        }
+        return nil
     }
 }
 

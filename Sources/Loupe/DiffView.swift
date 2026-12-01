@@ -51,7 +51,7 @@ struct DiffView: View {
             Divider()
             if file.isWhitespaceOnly {
                 // As github.com says of a file whose changes hiding whitespace leaves none of.
-                Text("Whitespace-only changes")
+                Text(file.hidesFormatting ? "Formatting-only changes" : "Whitespace-only changes")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
@@ -135,11 +135,11 @@ private struct FileHeader: View {
                     .help("Hide the revealed lines")
             }
             if let whitespace {
-                Toggle("Hide whitespace", systemImage: "paragraphsign", isOn: Binding(get: { whitespace.hides }, set: { hides in
+                Toggle("Hide whitespace and formatting", systemImage: "paragraphsign", isOn: Binding(get: { whitespace.hides }, set: { hides in
                     if hides != whitespace.hides { whitespace.toggle() }
                 }))
                     .toggleStyle(HeaderIconToggleStyle())
-                    .help("Leave changes to whitespace out of every file's diff in this PR, as github.com's Hide whitespace does, and from the line counts (⌃⌘H)")
+                    .help("Leave changes to whitespace, as github.com's Hide whitespace does, and changes that only reformat code out of every file's diff in this PR and its line counts; changed comments still show (⌃⌘H)")
             }
             if let markdown {
                 Picker("Show", selection: Binding(get: { markdown.isRendered }, set: { markdown.setRendered($0) })) {
@@ -209,7 +209,7 @@ private struct FileHeader: View {
     }
 }
 
-/// Whether a PR's diffs hide changes to whitespace, and how to turn it the other way.
+/// Whether a PR's diffs hide changes to whitespace and formatting, and how to turn it the other way.
 struct WhitespaceToggle {
     let hides: Bool
     let toggle: () -> Void

@@ -1,0 +1,38 @@
+# Hiding whitespace hides what only reformats code too: rewind #185's prettier quotes, trailing
+# commas and rewrapping read as unchanged lines, as the head has them, while the real change
+# beside them and a comment's new words still show. Showing whitespace again shows it all.
+wait settled
+open tamarinworks/rewind#185
+wait settled
+
+click image #doc
+click text "build.ts"
+wait until text "src/build.ts" in #file-header
+expect textarea has value ~"return Promise.all(entries.map("
+snap formatting-shown textarea
+
+click checkbox "Hide whitespace and formatting" in #file-header
+expect checkbox "Hide whitespace and formatting" has value "1"
+wait settled
+expect textarea has no value ~"return Promise.all(entries.map("
+expect textarea has value ~"return Promise.all("
+expect textarea has value ~"for the current Node, keeping"
+expect textarea has value ~"for Node 24, keeping"
+snap formatting-hidden textarea
+appearance dark
+snap formatting-hidden-dark textarea
+appearance light
+
+click text "tsup.config.ts"
+wait until text "tsup.config.ts" in #file-header
+expect textarea has no value ~"'src/index.ts'"
+expect textarea has value ~"node24"
+snap formatting-hidden-config textarea
+appearance dark
+snap formatting-hidden-config-dark textarea
+appearance light
+
+click checkbox "Hide whitespace and formatting" in #file-header
+expect checkbox "Hide whitespace and formatting" has value "0"
+wait settled
+expect textarea has value ~"'src/index.ts'"

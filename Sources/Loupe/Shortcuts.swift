@@ -80,7 +80,7 @@ enum Shortcut: CaseIterable {
         case .previousCommit: "Previous commit, back to all changes"
         case .toggleRendered: "Switch between the diff and the rendered file"
         case .hideRevealedLines: "Hide the lines revealed around the hunks"
-        case .hideWhitespace: "Hide whitespace changes"
+        case .hideWhitespace: "Hide whitespace and formatting changes"
         case .nextFileOrder: "Order the files by folder, top down or bottom up, in turn"
         case .wrapLines: "Wrap lines"
         case .quoteReply: "Quote the selected text into a reply"
