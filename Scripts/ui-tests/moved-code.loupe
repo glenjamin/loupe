@@ -1,0 +1,20 @@
+# A function a PR moves to another file, and renames, carries a note on its first line at
+# each end saying where the other is; clicking the note shows the other file. The lines that
+# only moved are tinted muted, which the snaps show.
+wait settled
+open tamarinworks/gazette#273
+wait settled
+
+click image #doc
+click text "status.go"
+wait until text "batch/status.go" in #file-header
+expect textarea has value ~"Moved from cmd/gazette/main.go:14 · renamed from describe"
+snap moved-arrived textarea
+
+click text "main.go"
+wait until text "cmd/gazette/main.go" in #file-header
+expect textarea has value ~"Moved to batch/status.go:12 · renamed to Describe"
+snap moved-left textarea
+
+appearance dark
+snap moved-left-dark textarea

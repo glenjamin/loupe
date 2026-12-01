@@ -66,12 +66,13 @@ public enum FixtureCheckouts {
         return [try branch("tamarinworks/atrium", 2928, base: moved, commits: [added, shared, noted], conflicting: true)]
     }
 
-    /// #273 gives `main.go` the newline it lacked at its end, and adds a file without one.
+    /// #273 gives `main.go` the newline it lacked at its end, and adds a file without one, moving
+    /// `main.go`'s `describe` into it as `Describe`.
     private static func buildGazette(in directory: URL) async throws -> [Branch] {
         let repo = try await repository("tamarinworks/gazette", in: directory, branch: "master", files: [
             "README.md": "# gazette\n\nServes panels from their cache.\n",
             "go.mod": "module github.com/tamarinworks/gazette\n\ngo 1.22\n",
-            "cmd/gazette/main.go": "package main\n\nimport \"github.com/tamarinworks/gazette/panel\"\n\nfunc main() {\n\tpanel.Serve()\n}",
+            "cmd/gazette/main.go": "package main\n\nimport (\n\t\"fmt\"\n\n\t\"github.com/tamarinworks/gazette/panel\"\n)\n\nfunc main() {\n\tpanel.Serve()\n}\n\n" + describe(name: "describe"),
             "panel/cache.go": "package panel\n\n// Write stores the panel, every time it's asked to.\nfunc (c *Cache) Write(p Panel) error {\n\treturn c.store.Put(p.Key, p)\n}\n",
         ])
         let master = try await repo.git(["rev-parse", "HEAD"], in: repo.contributorDirectory)
@@ -87,6 +88,7 @@ public enum FixtureCheckouts {
         let served = try await repo.commit([
             "cmd/gazette/main.go": "package main\n\nimport (\n\t\"github.com/tamarinworks/gazette/batch\"\n\t\"github.com/tamarinworks/gazette/panel\"\n)\n\nfunc main() {\n\tbatch.ServeStatus()\n\tpanel.Serve()\n}\n",
             "docs/batch-cache.md": "# Batch cache status\n\ngazette answers `BatchCacheStatus` itself, from the panel cache.\n",
+            "batch/status.go": "package batch\n\nimport \"fmt\"\n\n// Status says how much of a batch the cache holds.\ntype Status struct {\n\tHeld  int\n\tTotal int\n}\n\n" + describe(name: "Describe"),
         ], message: "Serve BatchCacheStatus from gazette")
         try await repo.push(asPullRequest: 273)
         return [
@@ -108,6 +110,25 @@ public enum FixtureCheckouts {
     private static func branch(_ repository: String, _ number: Int, base: String, commits: [String], conflicting: Bool = false) throws -> Branch {
         Branch(repository: repository, number: number, base: base, commits: commits, committedAt: try Date(committedAt, strategy: .iso8601), conflicting: conflicting)
     }
+}
+
+/// gazette's summary of a batch for its logs, named `name`, with no newline after it.
+private func describe(name: String) -> String {
+    """
+    // \(name) says how much of a batch is held, for the logs.
+    func \(name)(held, total int) string {
+    \tif total == 0 {
+    \t\treturn "nothing to hold"
+    \t}
+    \tif held == total {
+    \t\treturn "all held"
+    \t}
+    \tif held > total {
+    \t\treturn "more than the batch"
+    \t}
+    \treturn fmt.Sprintf("%d of %d held", held, total)
+    }
+    """
 }
 
 /// atrium's report options, with `fields` in its gate struct, which the PR changes.

@@ -8,6 +8,8 @@ public final class DiffTextView: NSTextView {
     public var onAnchorClick: ((DiffAnchor) -> Void)?
     /// Called when a hunk header's expand control is clicked.
     public var onExpand: ((ContextExpansion) -> Void)?
+    /// Called with the other end of a moved symbol when its note is clicked.
+    public var onMoveClick: ((DiffAnchor) -> Void)?
     /// The row to hold still on screen when the clicked expansion arrives, and how far below
     /// the top of the view it was.
     private var heldRow: (row: HeldRow, offset: CGFloat)?
@@ -268,10 +270,28 @@ public final class DiffTextView: NSTextView {
         scroll(NSPoint(x: visible.minX, y: max(0, min(showingEnd, top - margin))))
     }
 
+    /// Scrolls a line's row to a third of the way down the view, as a block is, and flashes its
+    /// code as find does, so the eye lands on it.
+    public func scrollToLine(_ anchor: DiffAnchor) {
+        guard let layoutManager, let rendered, let textStorage, let row = rendered.row(of: anchor) else { return }
+        let start = rendered.rowStarts[row]
+        let end = row + 1 < rendered.rowStarts.count ? rendered.rowStarts[row + 1] : textStorage.length
+        guard end <= textStorage.length else { return }
+        layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: end))
+        let fragment = layoutManager.lineFragmentRect(forGlyphAt: layoutManager.glyphIndexForCharacter(at: start), effectiveRange: nil)
+        let visible = visibleRect
+        scroll(NSPoint(x: visible.minX, y: max(0, fragment.minY + textContainerOrigin.y - visible.height / 3)))
+        var code = start
+        while code < end, textStorage.attribute(.diffGutter, at: code, effectiveRange: nil) != nil { code += 1 }
+        var codeEnd = code
+        while codeEnd < end, textStorage.attribute(.diffGutter, at: codeEnd, effectiveRange: nil) == nil { codeEnd += 1 }
+        if codeEnd > code { showFindIndicator(for: NSRange(location: code, length: codeEnd - code)) }
+    }
+
     /// The expand arrows act on the first click, as buttons do, even in a window not yet active.
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         guard let event, let rendered, let index = characterIndex(under: convert(event.locationInWindow, from: nil)),
-              rendered.expansion(at: index) != nil
+              rendered.expansion(at: index) != nil || rendered.moveTarget(at: index) != nil
         else { return super.acceptsFirstMouse(for: event) }
         return true
     }
@@ -281,6 +301,10 @@ public final class DiffTextView: NSTextView {
         if event.clickCount == 1, let rendered, let index = characterIndex(under: point), let expansion = rendered.expansion(at: index) {
             hold(rowAt: index, for: expansion, in: rendered)
             onExpand?(expansion)
+            return
+        }
+        if event.clickCount == 1, let rendered, let index = characterIndex(under: point), let target = rendered.moveTarget(at: index) {
+            onMoveClick?(target)
             return
         }
         if let (row, _) = commentableRow(at: point), isInGutter(point, row: row) {
@@ -545,17 +569,18 @@ private final class RowBackgroundLayoutManager: NSLayoutManager {
                       let kind = RowKind(rawValue: raw)
                 else { return }
                 let row = NSRect(x: clip.minX, y: fragment.minY + origin.y, width: clip.width, height: fragment.height)
-                if let color = kind.background {
+                let moved = textStorage.attribute(.diffMoved, at: charIndex, effectiveRange: nil) != nil
+                if let color = moved ? kind.movedBackground : kind.background {
                     color.setFill()
                     row.fill()
                 }
-                if let color = kind.gutterBackground,
+                if let color = moved ? kind.movedGutterBackground : kind.gutterBackground,
                    let width = textStorage.attribute(.diffGutterWidth, at: charIndex, effectiveRange: nil) as? CGFloat {
                     let end = origin.x + fragment.minX + container.lineFragmentPadding + width
                     color.setFill()
                     NSRect(x: min(clip.minX, origin.x), y: row.minY, width: end - min(clip.minX, origin.x), height: row.height).fill()
                 }
-                if let color = kind.emphasisBackground {
+                if !moved, let color = kind.emphasisBackground {
                     self.fillEmphasis(in: glyphRange, row: row, origin: origin, container: container, color: color)
                 }
                 if self.commentedCharacters.contains(charIndex) {

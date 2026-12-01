@@ -750,7 +750,9 @@ struct FileDetail: View {
             blocks: tab.threads(on: shown).map { threadBlocks(for: $0, onFileAt: file.path, in: tab) } ?? [],
             commentable: tab.commentableAnchors(of: shown), onComment: { anchor, start in tab.startComment(at: anchor, from: start) },
             commentRange: { tab.commentRange(from: $0, to: $1) }, commented: tab.commentedAnchors(of: shown),
-            whitespace: WhitespaceToggle(hides: tab.hidesWhitespace) { Task { await tab.setHidesWhitespace(!tab.hidesWhitespace) } }
+            whitespace: WhitespaceToggle(hides: tab.hidesWhitespace) { Task { await tab.setHidesWhitespace(!tab.hidesWhitespace) } },
+            moves: tab.moves(in: file.path), onShowMove: { tab.showMove(to: $0) },
+            revealLine: tab.revealingLine.flatMap { $0.path == file.path ? $0 : nil }, onRevealed: { tab.revealingLine = nil }
         )
         // Read when shown, so the lines after the last hunk can be offered as well.
         .task(id: ShownFile(choice: tab.shownChoice, path: file.path)) { await tab.readContext(of: file) }

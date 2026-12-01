@@ -1,0 +1,499 @@
+import Foundation
+import SwiftTreeSitter
+
+/// The functions, methods and types a diff moved, within a file or between its files, or
+/// renamed, so a refactor reads as what it did rather than as blocks of red and green.
+///
+/// A definition is a candidate when the diff removes nearly all of its lines (old side) or adds
+/// them (new side), its first line included, and it has enough code to tell apart. Each is
+/// fingerprinted from the tree-sitter tokens of its hunk's side, comments and whitespace left
+/// out and its own name masked, so a rename keeps the fingerprint. Removed and added candidates
+/// of one language family and kind are paired: the same fingerprint once on each side first,
+/// then bodies near enough alike by their token 4-grams, a pair taken only when it clearly beats
+/// every rival of either end. A tie, or the same body more than once on a side, matches
+/// nothing, as a wrong "moved from" is worse than none. A larger symbol matches first and takes
+/// what's inside it along.
+public struct MovedSymbols: Sendable {
+    public let moves: [SymbolMove]
+    private let marks: [String: [MoveMark]]
+
+    public static let none = MovedSymbols(moves: [], marks: [:])
+
+    public init(files: [FileDiff]) {
+        let found = candidates(in: files)
+        guard let found else {
+            self = .none
+            return
+        }
+        let moves = match(found).map { pair in
+            SymbolMove(from: end(of: found[pair.from], in: files), to: end(of: found[pair.to], in: files), isExact: pair.exact, isInPlace: pair.inPlace, edits: edits(found[pair.from].body, found[pair.to].body))
+        }
+        var marks: [String: [MoveMark]] = [:]
+        for move in moves {
+            marks[move.to.anchor.path, default: []].append(MoveMark(move, side: .right))
+            marks[move.from.anchor.path, default: []].append(MoveMark(move, side: .left))
+        }
+        self.init(moves: moves, marks: marks)
+    }
+
+    private init(moves: [SymbolMove], marks: [String: [MoveMark]]) {
+        self.moves = moves
+        self.marks = marks
+    }
+
+    /// The ends of moves in the file the diff shows at `path`, on either side.
+    public func marks(in path: String) -> [MoveMark] {
+        marks[path] ?? []
+    }
+}
+
+/// A symbol the diff removed in one place and added in another, or under another name.
+public struct SymbolMove: Sendable, Equatable {
+    public struct End: Sendable, Equatable {
+        /// Its first line, on the side of the diff it's on.
+        public let anchor: DiffAnchor
+        /// Where it is on its side: a renamed file's old side is at its old path.
+        public let shownPath: String
+        public let name: String
+        public let lines: ClosedRange<Int>
+    }
+
+    public let from: End
+    public let to: End
+    /// The bodies' tokens are the same, the name aside.
+    public let isExact: Bool
+    /// Removed and added where they sit beside each other: renamed, not moved.
+    public let isInPlace: Bool
+    /// The lines on each side the move carried over unchanged; empty when the bodies are too
+    /// long to compare line by line.
+    public let kept: (old: Set<Int>, new: Set<Int>)
+
+    public var isRenamed: Bool { from.name != to.name }
+
+    init(from: End, to: End, isExact: Bool, isInPlace: Bool, edits: (old: Set<Int>, new: Set<Int>)) {
+        self.from = from
+        self.to = to
+        self.isExact = isExact
+        self.isInPlace = isInPlace
+        // Body offsets become line numbers on each side.
+        kept = (Set(edits.old.map { $0 + from.lines.lowerBound }), Set(edits.new.map { $0 + to.lines.lowerBound }))
+    }
+
+    public static func == (lhs: SymbolMove, rhs: SymbolMove) -> Bool {
+        lhs.from == rhs.from && lhs.to == rhs.to && lhs.isExact == rhs.isExact && lhs.isInPlace == rhs.isInPlace && lhs.kept == rhs.kept
+    }
+}
+
+/// One end of a move, as the file it's in shows it: a note on the symbol's first line saying
+/// where the other end is, and the lines that only moved.
+public struct MoveMark: Sendable, Equatable {
+    public let side: DiffAnchor.Side
+    /// The symbol's first line, which carries the note.
+    public let line: Int
+    /// Such as "Moved from path/to/file.go:12 · renamed from oldName".
+    public let note: String
+    /// The part of the note naming the other end's place, if it names one.
+    public let location: String?
+    public let help: String
+    /// The other end's first line.
+    public let target: DiffAnchor
+    /// Lines on this side carried over unchanged.
+    public let kept: Set<Int>
+
+    init(_ move: SymbolMove, side: DiffAnchor.Side) {
+        let (here, there) = side == .right ? (move.to, move.from) : (move.from, move.to)
+        self.side = side
+        line = here.lines.lowerBound
+        target = there.anchor
+        kept = side == .right ? move.kept.new : move.kept.old
+        let sameFile = here.anchor.path == there.anchor.path
+        let place = sameFile ? "line \(there.lines.lowerBound)" : "\(there.shownPath):\(there.lines.lowerBound)"
+        let direction = side == .right ? "from" : "to"
+        if move.isInPlace {
+            note = "Renamed \(direction) \(there.name)"
+            location = nil
+        } else {
+            note = "Moved \(direction) \(place)" + (move.isRenamed ? " · renamed \(direction) \(there.name)" : "")
+            location = place
+        }
+        help = side == .right ? "Show where this came from" : "Show where this went"
+    }
+}
+
+// Candidates need this many lines with code and tokens, so getters and stubs never match.
+private let minimumLines = 3
+private let minimumTokens = 40
+// The share of a candidate's lines with code the diff must remove or add, in fifths.
+private let minimumChangedFifths = 4
+// Similarity matches need bodies this large, of sizes this close.
+private let minimumSimilarTokens = 60
+private let sizeRatio = 1.5
+// Pairs further apart in size can't come within the margin of a match, so aren't rivals.
+private let rivalRatio = 2.0
+private let sameNameSimilarity = 0.7
+private let renamedSimilarity = 0.85
+private let margin = 0.1
+private let similarityFloor = 0.4
+// Work is bounded: past these, nothing matches rather than risk an unseen rival.
+private let maximumParsedLines = 300_000
+private let maximumCandidates = 5_000
+private let maximumPairs = 60_000
+private let maximumComparedLines = 4_000
+
+private struct Candidate {
+    let file: Int
+    let side: DiffAnchor.Side
+    /// Its language family and kind: a function can become a method, never a class.
+    let group: String
+    let name: String
+    let lines: ClosedRange<Int>
+    let tokens: Int
+    let hash: UInt64
+    let grams: Set<UInt64>
+    /// On the old side, the new lines its removal sits between, to tell an edit in place.
+    let at: ClosedRange<Int>?
+    /// Each line's text, whitespace squashed, to find the lines that only moved.
+    let body: [String]
+}
+
+/// Every candidate in the files, or nil when there's too much to match without missing a rival.
+private func candidates(in files: [FileDiff]) -> [Candidate]? {
+    let parsed = files.reduce(0) { $0 + $1.hunks.reduce(0) { $0 + $1.lines.count } }
+    guard parsed <= maximumParsedLines else { return nil }
+    var found: [Candidate] = []
+    for (index, file) in files.enumerated() where !file.isBinary {
+        guard let language = SyntaxLanguage(path: file.path), let grammar = Grammar.load(language) else { continue }
+        let parser = Parser()
+        guard (try? parser.setLanguage(grammar.language)) != nil else { continue }
+        let family = ["javascript", "jsx", "typescript", "tsx"].contains(language.rawValue) ? "script" : language.rawValue
+        for hunk in file.hunks {
+            let context = enclosingLine(of: hunk)
+            for side in HunkSide.both(of: hunk) where side.changedCount >= minimumLines {
+                found += side.candidates(parsedBy: parser, context: context).map { definition in
+                    Candidate(file: index, side: side.side, group: family + "/" + definition.group, name: definition.name, lines: definition.lines, tokens: definition.tokens, hash: definition.hash, grams: definition.grams, at: definition.at, body: definition.body)
+                }
+            }
+        }
+    }
+    let removed = found.count { $0.side == .left }
+    guard removed <= maximumCandidates, found.count - removed <= maximumCandidates else { return nil }
+    return found
+}
+
+/// Pairs of removed and added candidates, by index, that are the same symbol.
+private func match(_ candidates: [Candidate]) -> [(from: Int, to: Int, exact: Bool, inPlace: Bool)] {
+    var consumed = Set<Int>()
+    var excluded = Set<Int>()
+    var matched: [(from: Int, to: Int, exact: Bool, inPlace: Bool)] = []
+
+    func take(_ index: Int) {
+        let taken = candidates[index]
+        for (other, candidate) in candidates.enumerated() where candidate.file == taken.file && candidate.side == taken.side && taken.lines.contains(candidate.lines.lowerBound) && taken.lines.contains(candidate.lines.upperBound) {
+            consumed.insert(other)
+        }
+    }
+    func inPlace(_ from: Int, _ to: Int) -> Bool {
+        let (old, new) = (candidates[from], candidates[to])
+        guard old.file == new.file, let at = old.at else { return false }
+        return at.lowerBound <= new.lines.upperBound + 1 && at.upperBound >= new.lines.lowerBound - 1
+    }
+    func accept(_ from: Int, _ to: Int, exact: Bool) -> Bool {
+        let isInPlace = inPlace(from, to)
+        // Removed and added where they were under the same name is an edit, not a move.
+        if isInPlace, candidates[from].name == candidates[to].name { return false }
+        matched.append((from, to, exact, isInPlace))
+        take(from)
+        take(to)
+        return true
+    }
+
+    // The same body once on each side, largest first.
+    var exactGroups: [String: (removed: [Int], added: [Int], size: Int)] = [:]
+    for (index, candidate) in candidates.enumerated() {
+        let key = "\(candidate.group)/\(candidate.hash)"
+        var group = exactGroups[key] ?? ([], [], 0)
+        if candidate.side == .left { group.removed.append(index) } else { group.added.append(index) }
+        group.size = max(group.size, candidate.tokens)
+        exactGroups[key] = group
+    }
+    for group in exactGroups.values.sorted(by: { $0.size > $1.size }) {
+        let removed = group.removed.filter { !consumed.contains($0) }
+        let added = group.added.filter { !consumed.contains($0) }
+        guard !removed.isEmpty, !added.isEmpty else { continue }
+        if removed.count == 1, added.count == 1, accept(removed[0], added[0], exact: true) { continue }
+        // Which copy went where is unknown, or it was edited in place.
+        excluded.formUnion(removed + added)
+    }
+
+    // Bodies near enough alike. Every candidate left is compared, as a rival at least.
+    struct Pair {
+        let from: Int
+        let to: Int
+        let similarity: Double
+        let matchable: Bool
+    }
+    func matchable(_ index: Int) -> Bool {
+        !excluded.contains(index) && candidates[index].tokens >= minimumSimilarTokens
+    }
+    var buckets: [String: [Int]] = [:]
+    for (index, candidate) in candidates.enumerated() where candidate.side == .left && !consumed.contains(index) {
+        buckets[candidate.group, default: []].append(index)
+    }
+    var pairs: [Pair] = []
+    var partners: [Int: [Int]] = [:]
+    var compared = 0
+    for (to, candidate) in candidates.enumerated() where candidate.side == .right && !consumed.contains(to) {
+        for from in buckets[candidate.group] ?? [] {
+            let sizes = (Double(candidates[from].tokens), Double(candidate.tokens))
+            let ratio = max(sizes.0, sizes.1) / min(sizes.0, sizes.1)
+            guard ratio <= rivalRatio else { continue }
+            compared += 1
+            // Past the limit a rival may go unseen, so no similarity match is made at all.
+            guard compared <= maximumPairs else { return finish(matched, candidates) }
+            let similarity = jaccard(candidates[from].grams, candidate.grams)
+            guard similarity >= similarityFloor else { continue }
+            partners[from, default: []].append(pairs.count)
+            partners[to, default: []].append(pairs.count)
+            pairs.append(Pair(from: from, to: to, similarity: similarity, matchable: matchable(from) && matchable(to) && ratio <= sizeRatio))
+        }
+    }
+    func rival(of index: Int, besides pair: Int) -> Double {
+        (partners[index] ?? []).reduce(0) { best, other in
+            guard other != pair, !consumed.contains(pairs[other].from), !consumed.contains(pairs[other].to) else { return best }
+            return max(best, pairs[other].similarity)
+        }
+    }
+    let ranked = pairs.indices.sorted { pairs[$0].similarity != pairs[$1].similarity ? pairs[$0].similarity > pairs[$1].similarity : candidates[pairs[$0].to].tokens > candidates[pairs[$1].to].tokens }
+    for index in ranked {
+        let pair = pairs[index]
+        guard pair.matchable, !consumed.contains(pair.from), !consumed.contains(pair.to) else { continue }
+        let needed = candidates[pair.from].name == candidates[pair.to].name ? sameNameSimilarity : renamedSimilarity
+        guard pair.similarity >= needed,
+              pair.similarity - max(rival(of: pair.from, besides: index), rival(of: pair.to, besides: index)) >= margin
+        else { continue }
+        _ = accept(pair.from, pair.to, exact: false)
+    }
+    return finish(matched, candidates)
+}
+
+/// The matches, less those inside another match at both ends: they moved with it.
+private func finish(_ matched: [(from: Int, to: Int, exact: Bool, inPlace: Bool)], _ candidates: [Candidate]) -> [(from: Int, to: Int, exact: Bool, inPlace: Bool)] {
+    func inside(_ inner: Int, _ outer: Int) -> Bool {
+        let (a, b) = (candidates[inner], candidates[outer])
+        return inner != outer && a.file == b.file && a.side == b.side && b.lines.contains(a.lines.lowerBound) && b.lines.contains(a.lines.upperBound)
+    }
+    return matched.filter { move in !matched.contains { inside(move.from, $0.from) && inside(move.to, $0.to) } }
+}
+
+private func end(of candidate: Candidate, in files: [FileDiff]) -> SymbolMove.End {
+    let file = files[candidate.file]
+    var shownPath = file.path
+    if candidate.side == .left, case let .renamed(from, _) = file.change { shownPath = from }
+    return SymbolMove.End(anchor: DiffAnchor(path: file.path, side: candidate.side, line: candidate.lines.lowerBound), shownPath: shownPath, name: candidate.name, lines: candidate.lines)
+}
+
+/// The offsets of the lines in each body that the other has too, in order.
+private func edits(_ old: [String], _ new: [String]) -> (old: Set<Int>, new: Set<Int>) {
+    guard old.count + new.count <= maximumComparedLines else { return ([], []) }
+    var keptOld = Set(old.indices)
+    var keptNew = Set(new.indices)
+    for change in new.difference(from: old) {
+        switch change {
+        case .remove(let offset, _, _): keptOld.remove(offset)
+        case .insert(let offset, _, _): keptNew.remove(offset)
+        }
+    }
+    return (keptOld, keptNew)
+}
+
+private func jaccard(_ a: Set<UInt64>, _ b: Set<UInt64>) -> Double {
+    let union = a.union(b).count
+    return union == 0 ? 0 : Double(a.intersection(b).count) / Double(union)
+}
+
+/// One side of a hunk: its code, as the highlighter parses it, and each line's number on the
+/// side and whether the diff changed it.
+private struct HunkSide {
+    struct Line {
+        let number: Int
+        let changed: Bool
+        /// On the old side, the new line the next line of the new side would be.
+        let nextNew: Int
+        let text: String
+    }
+
+    let side: DiffAnchor.Side
+    var code: SyntaxPlan.Side
+    var lines: [Line] = []
+
+    var changedCount: Int { lines.count(where: \.changed) }
+
+    static func both(of hunk: Hunk) -> [HunkSide] {
+        var old = HunkSide(side: .left, code: SyntaxPlan.Side())
+        var new = HunkSide(side: .right, code: SyntaxPlan.Side())
+        var nextNew = hunk.newStart
+        for line in hunk.lines {
+            if let number = line.oldLine { old.append(Line(number: number, changed: line.isDeletion, nextNew: nextNew, text: line.text)) }
+            if let number = line.newLine {
+                new.append(Line(number: number, changed: line.isAddition, nextNew: number, text: line.text))
+                nextNew = number + 1
+            }
+        }
+        return [old, new]
+    }
+
+    mutating func append(_ line: Line) {
+        lines.append(line)
+        code.append(line.text, mappedTo: nil, length: 0)
+    }
+
+    /// The definitions on this side the diff nearly all changed, from parsing it alone and led
+    /// by the line git names as enclosing it, which puts a hunk inside a class back in it.
+    func candidates(parsedBy parser: Parser, context: String?) -> [Definition] {
+        let balanced = code.balanced
+        var found = definitions(in: balanced.text + balanced.trailer, rowOffset: 0, parsedBy: parser)
+        if let context {
+            for definition in definitions(in: context + "\n" + balanced.text + balanced.trailer, rowOffset: 1, parsedBy: parser)
+            where !found.contains(where: { $0.lines == definition.lines }) {
+                found.append(definition)
+            }
+        }
+        return found
+    }
+
+    private func definitions(in text: String, rowOffset: Int, parsedBy parser: Parser) -> [Definition] {
+        guard let tree = parser.parse(text), let root = tree.rootNode else { return [] }
+        let source = text as NSString
+        var tokens: [Token] = []
+        var nodes: [(node: Node, group: String)] = []
+        let cursor = root.treeCursor
+        walk: while let node = cursor.currentNode {
+            let type = node.nodeType ?? ""
+            let isComment = type.contains("comment")
+            if !isComment, let group = definitionGroup(node) { nodes.append((node, group)) }
+            // A string is one token, as some grammars leave its content out of the tree.
+            let isToken = isComment || type.contains("string") || node.childCount == 0
+            if !isToken, cursor.goToFirstChild() { continue }
+            if !isComment, node.range.length > 0 {
+                let value = source.substring(with: node.range).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty { tokens.append(Token(value, row: Int(node.pointRange.lowerBound.row) - rowOffset, location: node.range.location)) }
+            }
+            while !cursor.gotoNextSibling() {
+                guard cursor.gotoParent() else { break walk }
+            }
+        }
+        let wordRows = Set(tokens.filter(\.isWord).map(\.row))
+        return nodes.compactMap { node, group in
+            definition(node, group: group, tokens: tokens, wordRows: wordRows, rowOffset: rowOffset, source: source)
+        }
+    }
+
+    private func definition(_ node: Node, group: String, tokens: [Token], wordRows: Set<Int>, rowOffset: Int, source: NSString) -> Definition? {
+        let first = Int(node.pointRange.lowerBound.row) - rowOffset
+        let end = node.pointRange.upperBound
+        let last = Int(end.row) - rowOffset - (end.column == 0 && end.row > node.pointRange.lowerBound.row ? 1 : 0)
+        // Wholly on the side's own lines, not the enclosing line or the closers after them.
+        guard first >= 0, last < lines.count, lines[first].changed, let name = definitionName(node, in: source) else { return nil }
+        let code = (first...last).filter(wordRows.contains)
+        guard code.count >= minimumLines, code.count(where: { lines[$0].changed }) * 5 >= code.count * minimumChangedFifths else { return nil }
+        let start = tokens.partitioningIndex { $0.location >= node.range.location }
+        let stop = tokens.partitioningIndex { $0.location >= NSMaxRange(node.range) }
+        guard stop - start >= minimumTokens else { return nil }
+        // Its own name, bare or quoted, is masked, so a rename keeps the body's fingerprint.
+        let masked = Set([name, "\"\(name)\"", "'\(name)'", "`\(name)`"].map(fnv))
+        let stream = tokens[start..<stop].map { masked.contains($0.hash) ? nameMark : $0.hash }
+        var grams = Set<UInt64>()
+        for index in 0..<(stream.count - 3) {
+            grams.insert(stream[index..<(index + 4)].reduce(0xCBF2_9CE4_8422_2325) { ($0 ^ $1) &* 0x100_0000_01B3 })
+        }
+        let at = side == .left ? (lines[first].nextNew - 1)...lines[last].nextNew : nil
+        let body = lines[first...last].map { $0.text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        return Definition(group: group, name: name, lines: lines[first].number...lines[last].number, tokens: stream.count, hash: stream.reduce(0xCBF2_9CE4_8422_2325) { ($0 ^ $1) &* 0x100_0000_01B3 }, grams: grams, at: at, body: body)
+    }
+}
+
+private struct Definition {
+    let group: String
+    let name: String
+    let lines: ClosedRange<Int>
+    let tokens: Int
+    let hash: UInt64
+    let grams: Set<UInt64>
+    let at: ClosedRange<Int>?
+    let body: [String]
+}
+
+private struct Token {
+    let hash: UInt64
+    let row: Int
+    let location: Int
+    /// A name, keyword or number, which makes its line one with code.
+    let isWord: Bool
+
+    init(_ value: String, row: Int, location: Int) {
+        hash = fnv(value)
+        self.row = row
+        self.location = location
+        isWord = value.unicodeScalars.first.map { CharacterSet.alphanumerics.contains($0) || $0 == "_" } ?? false
+    }
+}
+
+private let nameMark: UInt64 = 0x6E61_6D65
+
+private func fnv(_ text: String) -> UInt64 {
+    text.utf8.reduce(0xCBF2_9CE4_8422_2325) { ($0 ^ UInt64($1)) &* 0x100_0000_01B3 }
+}
+
+/// Whether a node defines something that can move, and of which kind.
+private func definitionGroup(_ node: Node) -> String? {
+    guard let type = node.nodeType else { return nil }
+    if callableTypes.contains(type) { return "callable" }
+    if typeTypes.contains(type) { return "type" }
+    // A function assigned to a name, as scripts often define them.
+    if type == "variable_declarator", let value = node.child(byFieldName: "value")?.nodeType,
+       ["arrow_function", "function_expression", "function"].contains(value) {
+        return "callable"
+    }
+    return nil
+}
+
+private let callableTypes: Set<String> = [
+    "function_declaration", "function_definition", "function_item", "method_declaration", "method_definition",
+    "method", "singleton_method", "generator_function_declaration", "constructor_declaration",
+]
+
+private let typeTypes: Set<String> = [
+    "class_declaration", "class_definition", "class", "module", "interface_declaration", "protocol_declaration",
+    "struct_item", "enum_item", "trait_item", "struct_declaration", "enum_declaration", "record_declaration",
+    "type_spec", "trait_definition", "object_definition", "abstract_class_declaration",
+]
+
+/// A definition's name: its `name` field, through C's declarators, or its first identifier.
+private func definitionName(_ node: Node, in source: NSString) -> String? {
+    var current = node
+    for _ in 0..<4 {
+        if let name = current.child(byFieldName: "name") { return source.substring(with: name.range) }
+        guard let declarator = current.child(byFieldName: "declarator") else { break }
+        if declarator.childCount == 0 { return source.substring(with: declarator.range) }
+        current = declarator
+    }
+    for index in 0..<node.namedChildCount {
+        if let child = node.namedChild(at: index), child.nodeType?.hasSuffix("identifier") == true {
+            return source.substring(with: child.range)
+        }
+    }
+    return nil
+}
+
+private extension Array {
+    /// The first index whose element satisfies `belongs`, for a predicate false then true.
+    func partitioningIndex(where belongs: (Element) -> Bool) -> Int {
+        var low = 0
+        var high = count
+        while low < high {
+            let mid = (low + high) / 2
+            if belongs(self[mid]) { high = mid } else { low = mid + 1 }
+        }
+        return low
+    }
+}

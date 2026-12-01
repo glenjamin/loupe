@@ -186,7 +186,7 @@ func syntaxStyle(forCapture name: String) -> SyntaxStyle? {
     }
 }
 
-private struct Grammar: Sendable {
+struct Grammar: Sendable {
     let language: Language
     let query: Query
     /// Where several patterns capture one node, tree-sitter's highlighter takes the last, and the
@@ -509,9 +509,9 @@ private func coverage(of runs: [SyntaxRun]) -> Int {
     return covered.count
 }
 
-private extension SyntaxPlan.Side {
+extension SyntaxPlan.Side {
     /// The colours for this side's lines from parsing `text`, which ends with the side's own.
-    func highlight(_ text: String, parsedBy parser: Parser, grammar: Grammar) -> [SyntaxRun] {
+    fileprivate func highlight(_ text: String, parsedBy parser: Parser, grammar: Grammar) -> [SyntaxRun] {
         let codeStart = text.utf16.count - utf16Count
         let text = text + trailer
         guard let tree = parser.parse(text) else { return [] }
@@ -558,7 +558,7 @@ private extension SyntaxPlan.Side {
 
     /// The side's first lines, enough to tell whether its enclosing line helps, so a long
     /// side is parsed in full only once.
-    var opening: Self {
+    fileprivate var opening: Self {
         var end = text.startIndex
         for _ in 0..<20 {
             guard let newline = text.utf8[end...].firstIndex(of: UInt8(ascii: "\n")) else { return self }

@@ -245,7 +245,7 @@ Conditions, wherever a step takes `<condition>`: `exists` (the default), `missin
 | Step | Does |
 | --- | --- |
 | `open lists` / `open mine <n>` / `open to-review <n>` / `open owner/repo#<n>` | Shows the lists, the nth PR of a list, or a PR as a link from another app would (looked up on GitHub if not stored) |
-| `wait settled [timeout 30s]` | Until the lists have refreshed and the shown PR has its diff, not still being replaced, its files ordered, and its conversation, or they failed, and every page of GitHub's HTML asked for (a preview, a rendered file) has loaded with its diagrams drawn |
+| `wait settled [timeout 30s]` | Until the lists have refreshed and the shown PR has its diff, not still being replaced, its files ordered and moved code found, and its conversation, or they failed, and every page of GitHub's HTML asked for (a preview, a rendered file) has loaded with its diagrams drawn |
 | `wait <duration>` | A pause: `500ms`, `2s` |
 | `wait until <query> [<condition>] [timeout 10s]` | Polls until it holds |
 | `click` / `double-click` / `shift-click` `<query>` | At the element's centre, after moving the pointer there; `shift-click` holds Shift |

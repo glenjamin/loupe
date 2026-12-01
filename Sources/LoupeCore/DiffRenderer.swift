@@ -60,6 +60,10 @@ public extension NSAttributedString.Key {
     static let diffExpansion = NSAttributedString.Key("Loupe.diffExpansion")
     /// Marks a row held for a `DiffBlock`, holding its id.
     static let diffBlock = NSAttributedString.Key("Loupe.diffBlock")
+    /// Marks a changed row whose line only moved, for a muted tint.
+    static let diffMoved = NSAttributedString.Key("Loupe.diffMoved")
+    /// Marks a moved symbol's note, holding the `DiffAnchor` of the symbol's other end.
+    static let diffMoveTarget = NSAttributedString.Key("Loupe.diffMoveTarget")
 }
 
 /// One file's diff as a single attributed string, with a gutter of old/new line numbers.
@@ -80,16 +84,17 @@ public struct RenderedDiff {
 
     /// With `expandable`, hunk headers carry controls that reveal the unchanged lines around
     /// them, as GitHub's expand arrows do. Each of `blocks` gets an empty row of its height,
-    /// left out of copies, for a view to be laid over.
+    /// left out of copies, for a view to be laid over. Each of `moves` notes where its symbol
+    /// moved from or to on its first line, and tints the lines that only moved muted.
     /// The code's size, unless a size is given.
     public static let fontSize: CGFloat = 13
 
-    public init(file: FileDiff, fontSize: CGFloat = RenderedDiff.fontSize, expandable: ExpandableContext? = nil, blocks: [DiffBlock] = []) {
+    public init(file: FileDiff, fontSize: CGFloat = RenderedDiff.fontSize, expandable: ExpandableContext? = nil, blocks: [DiffBlock] = [], moves: [MoveMark] = []) {
         let width = max(3, String(file.maxLineNumber).count)
         // Two right-aligned numbers and the marker, two spaces apart, then a tab out to the code.
         let style = Style(fontSize: fontSize, gutterColumns: width * 2 + 5)
         let out = NSMutableString()
-        var rows: [(start: Int, length: Int, gutter: Int, trailer: Int, kind: RowKind)] = []
+        var rows: [(start: Int, length: Int, gutter: Int, trailer: Int, note: Int, kind: RowKind)] = []
         var anchors: [DiffAnchor?] = []
         var hunkRows: [Int] = []
         var controls: [(range: NSRange, control: ExpansionControl)] = []
@@ -97,13 +102,14 @@ public struct RenderedDiff {
         rows.reserveCapacity(file.rowCount)
         anchors.reserveCapacity(file.rowCount)
 
-        func addRow(gutter: String, body: String, trailer: String = "", kind: RowKind, anchor: DiffAnchor?) {
+        func addRow(gutter: String, body: String, trailer: String = "", note: String = "", kind: RowKind, anchor: DiffAnchor?) {
             let start = out.length
             out.append(gutter)
             out.append(body)
             out.append(trailer)
+            out.append(note)
             out.append("\n")
-            rows.append((start, out.length - start, (gutter as NSString).length, (trailer as NSString).length, kind))
+            rows.append((start, out.length - start, (gutter as NSString).length, (trailer as NSString).length, (note as NSString).length, kind))
             anchors.append(anchor)
         }
 
@@ -125,7 +131,7 @@ public struct RenderedDiff {
             blockRows[block.id] = rows.count
             let start = out.length
             out.append(" \n")
-            rows.append((start, 2, 2, 0, .block))
+            rows.append((start, 2, 2, 0, 0, .block))
             anchors.append(nil)
             blockHeights.append((NSRange(location: start, length: 2), block.id, block.height))
         }
@@ -133,6 +139,11 @@ public struct RenderedDiff {
         var emphasis: [NSRange] = []
         var missingNewlines: [(range: NSRange, help: String)] = []
         let endings = MissingNewlines(file)
+        let notes = Dictionary(moves.map { (MoveKey(side: $0.side, line: $0.line), $0) }, uniquingKeysWith: { first, _ in first })
+        let keptOld = Set(moves.filter { $0.side == .left }.flatMap(\.kept))
+        let keptNew = Set(moves.filter { $0.side == .right }.flatMap(\.kept))
+        var movedRows: [NSRange] = []
+        var noteRanges: [(range: NSRange, mark: MoveMark)] = []
 
         for (index, hunk) in file.hunks.enumerated() {
             hunkRows.append(rows.count)
@@ -146,20 +157,30 @@ public struct RenderedDiff {
                 let numbers = pad(line.oldLine, width) + "  " + pad(line.newLine, width) + "  "
                 let body = displayText(line)
                 let trailer = line.missingNewline ? MissingNewlines.indicator : ""
+                var mark: MoveMark?
+                var moved = false
                 switch line.kind {
                 case .context(_, let new):
                     addRow(gutter: numbers + " \t", body: body, trailer: trailer, kind: .context, anchor: DiffAnchor(path: file.path, side: .right, line: new))
                 case .addition(let new):
-                    addRow(gutter: numbers + "+\t", body: body, trailer: trailer, kind: .addition, anchor: DiffAnchor(path: file.path, side: .right, line: new))
+                    mark = notes[MoveKey(side: .right, line: new)]
+                    moved = keptNew.contains(new)
+                    addRow(gutter: numbers + "+\t", body: body, trailer: trailer, note: mark.map { MoveKey.gap + $0.note } ?? "", kind: .addition, anchor: DiffAnchor(path: file.path, side: .right, line: new))
                 case .deletion(let old):
-                    addRow(gutter: numbers + "-\t", body: body, trailer: trailer, kind: .deletion, anchor: DiffAnchor(path: file.path, side: .left, line: old))
+                    mark = notes[MoveKey(side: .left, line: old)]
+                    moved = keptOld.contains(old)
+                    addRow(gutter: numbers + "-\t", body: body, trailer: trailer, note: mark.map { MoveKey.gap + $0.note } ?? "", kind: .deletion, anchor: DiffAnchor(path: file.path, side: .left, line: old))
                 }
                 lineRows.append(rows.count - 1)
+                if let row = rows.last {
+                    if moved { movedRows.append(NSRange(location: row.start, length: row.length)) }
+                    if let mark { noteRanges.append((NSRange(location: row.start + row.length - 1 - row.note, length: row.note), mark)) }
+                }
                 if let row = rows.last, row.trailer > 0 {
-                    missingNewlines.append((NSRange(location: row.start + row.length - 1 - row.trailer, length: row.trailer), endings.help(for: line)))
+                    missingNewlines.append((NSRange(location: row.start + row.length - 1 - row.note - row.trailer, length: row.trailer), endings.help(for: line)))
                 }
                 if syntax != nil, let row = rows.last {
-                    let code = (target: row.start + row.gutter, length: row.length - row.gutter - row.trailer - 1)
+                    let code = (target: row.start + row.gutter, length: row.length - row.gutter - row.trailer - row.note - 1)
                     if line.newLine != nil { newSide.append(line.text, mappedTo: code.target, length: code.length) }
                     if line.oldLine != nil { oldSide.append(line.text, mappedTo: line.isDeletion ? code.target : nil, length: code.length) }
                 }
@@ -206,6 +227,23 @@ public struct RenderedDiff {
         for (range, help) in missingNewlines {
             attributed.addAttributes(style.missingNewline, range: range)
             attributed.addAttribute(.toolTip, value: help, range: range)
+        }
+        for range in movedRows {
+            attributed.addAttribute(.diffMoved, value: true, range: range)
+        }
+        for (range, mark) in noteRanges {
+            // The gap before it stays in the code's font, so the note starts clear of the code.
+            let gap = (MoveKey.gap as NSString).length
+            attributed.addAttributes([.diffGutter: true], range: range)
+            let note = NSRange(location: range.location + gap, length: range.length - gap)
+            attributed.addAttributes(style.note, range: note)
+            attributed.addAttributes([.diffMoveTarget: mark.target, .toolTip: mark.help, .cursor: NSCursor.pointingHand], range: note)
+            if let location = mark.location {
+                let found = (mark.note as NSString).range(of: location)
+                if found.location != NSNotFound {
+                    attributed.addAttribute(.foregroundColor, value: NSColor.linkColor, range: NSRange(location: note.location + found.location, length: found.length))
+                }
+            }
         }
         for (range, control) in controls {
             attributed.addAttributes(style.control, range: range)
@@ -256,6 +294,17 @@ public struct RenderedDiff {
         row(at: characterIndex).flatMap { rowAnchors[$0] }
     }
 
+    /// Where the moved symbol's note at a UTF-16 character offset leads, if one is there.
+    public func moveTarget(at characterIndex: Int) -> DiffAnchor? {
+        guard characterIndex >= 0, characterIndex < text.length else { return nil }
+        return text.attribute(.diffMoveTarget, at: characterIndex, effectiveRange: nil) as? DiffAnchor
+    }
+
+    /// The row of a line, by its anchor.
+    public func row(of anchor: DiffAnchor) -> Int? {
+        rowAnchors.firstIndex(of: anchor)
+    }
+
     /// What the expand control at a UTF-16 character offset reveals, if one is there.
     public func expansion(at characterIndex: Int) -> ContextExpansion? {
         guard characterIndex >= 0, characterIndex < text.length else { return nil }
@@ -283,6 +332,23 @@ public extension RowKind {
         }
     }
 
+    /// The muted tint of a changed row whose line only moved.
+    var movedBackground: NSColor? {
+        switch self {
+        case .addition: DiffColors.movedAdditionBackground
+        case .deletion: DiffColors.movedDeletionBackground
+        case .context, .hunkHeader, .block: background
+        }
+    }
+
+    var movedGutterBackground: NSColor? {
+        switch self {
+        case .addition: DiffColors.movedAdditionGutterBackground
+        case .deletion: DiffColors.movedDeletionGutterBackground
+        case .context, .hunkHeader, .block: gutterBackground
+        }
+    }
+
     /// The tint for words that changed within a modified line, drawn over the row's.
     var emphasisBackground: NSColor? {
         switch self {
@@ -299,6 +365,7 @@ private struct Style {
     let hunkHeader: [NSAttributedString.Key: Any]
     let control: [NSAttributedString.Key: Any]
     let missingNewline: [NSAttributedString.Key: Any]
+    let note: [NSAttributedString.Key: Any]
 
     init(fontSize: CGFloat, gutterColumns: Int) {
         let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
@@ -328,6 +395,7 @@ private struct Style {
         control = [.foregroundColor: NSColor.linkColor, .font: NSFont.monospacedSystemFont(ofSize: fontSize, weight: .bold)]
         // Tagged as gutter so a copy leaves it out, as it does the line numbers.
         missingNewline = [.foregroundColor: NSColor.secondaryLabelColor, .diffGutter: true]
+        note = [.foregroundColor: NSColor.secondaryLabelColor, .font: NSFont.systemFont(ofSize: fontSize - 1)]
     }
 }
 
@@ -396,6 +464,15 @@ private struct MissingNewlines {
             if change == .deleted { "No newline at end of file" } else if newLacks { "No newline at end of the old file" } else { "No newline at end of the old file: this change adds one" }
         }
     }
+}
+
+/// Where a moved symbol's note goes: the side and number of its first line.
+private struct MoveKey: Hashable {
+    /// Between the code and the note.
+    static let gap = "    "
+
+    let side: DiffAnchor.Side
+    let line: Int
 }
 
 /// The blocks still to place, handed out under the first line each matches.

@@ -33,6 +33,13 @@ struct DiffView: View {
     var commented: Set<DiffAnchor> = []
     /// Whether whitespace changes are hidden, offered in a PR's file header.
     var whitespace: WhitespaceToggle?
+    /// The ends of moved symbols in the file, each noting where its other end is.
+    var moves: [MoveMark] = []
+    /// Goes to a moved symbol's other end, when its note is clicked.
+    var onShowMove: (DiffAnchor) -> Void = { _ in }
+    /// A line to bring into view, and what to call once it's shown.
+    var revealLine: DiffAnchor?
+    var onRevealed: () -> Void = {}
 
     var body: some View {
         VStack(spacing: 0) {
@@ -63,7 +70,8 @@ struct DiffView: View {
             ZStack {
                 DiffTextScrollView(
                     file: file, onAnchorClick: onAnchorClick, review: review, expandable: expandable, onExpand: onExpand, blocks: (image?.block).map { [$0] + blocks } ?? blocks,
-                    commentable: commentable, onComment: onComment, commentRange: commentRange, commented: commented
+                    commentable: commentable, onComment: onComment, commentRange: commentRange, commented: commented,
+                    moves: moves, onShowMove: onShowMove, revealLine: revealLine, onRevealed: onRevealed
                 )
                 if let markdown, markdown.isRendered {
                     RenderedMarkdownView(preview: markdown)
@@ -228,6 +236,10 @@ private struct DiffTextScrollView: NSViewRepresentable {
     let onComment: (DiffAnchor, DiffAnchor?) -> Void
     let commentRange: (DiffAnchor, DiffAnchor) -> [DiffAnchor]?
     let commented: Set<DiffAnchor>
+    let moves: [MoveMark]
+    let onShowMove: (DiffAnchor) -> Void
+    let revealLine: DiffAnchor?
+    let onRevealed: () -> Void
     @AppStorage(DiffSettings.wrapLinesKey) var wrapLines = DiffSettings.wrapLinesDefault
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -260,6 +272,7 @@ private struct DiffTextScrollView: NSViewRepresentable {
         coordinator.footerState.pullHint = review?.pullHint ?? ""
         coordinator.textView.onAnchorClick = onAnchorClick
         coordinator.textView.onExpand = onExpand
+        coordinator.textView.onMoveClick = onShowMove
         coordinator.textView.commentableAnchors = commentable
         coordinator.textView.onComment = onComment
         coordinator.textView.commentRange = commentRange
@@ -269,13 +282,13 @@ private struct DiffTextScrollView: NSViewRepresentable {
         scroll.verticalScrollElasticity = review == nil ? .allowed : .none
         coordinator.textView.wrapsLines = wrapLines
         // The same file shown anew, as when more of it is revealed, keeps the reader's place.
-        let shown = ShownDiff(path: file.path, headers: file.hunks.map(\.header), expandable: expandable, blocks: blocks.map(\.id), ignoresWhitespace: file.ignoresWhitespace)
+        let shown = ShownDiff(path: file.path, headers: file.hunks.map(\.header), expandable: expandable, blocks: blocks.map(\.id), ignoresWhitespace: file.ignoresWhitespace, moves: moves)
         if coordinator.shown != shown {
             let isSameFile = coordinator.shown?.path == file.path
             coordinator.shown = shown
             if !isSameFile { coordinator.dropPull() }
             let sized = blocks.map { DiffBlock(id: $0.id, placement: $0.placement, height: coordinator.blockHeights[$0.id] ?? Coordinator.estimatedBlockHeight) }
-            coordinator.textView.show(RenderedDiff(file: file, expandable: expandable, blocks: sized), keepingPlace: isSameFile)
+            coordinator.textView.show(RenderedDiff(file: file, expandable: expandable, blocks: sized, moves: moves), keepingPlace: isSameFile)
         }
         coordinator.showBlocks(blocks)
         coordinator.textView.commentedAnchors = commented
@@ -283,6 +296,10 @@ private struct DiffTextScrollView: NSViewRepresentable {
             coordinator.reveal(block.id)
             // After this update, as it changes what the view is drawn from.
             DispatchQueue.main.async { block.reveal?() }
+        }
+        if let revealLine {
+            coordinator.textView.scrollToLine(revealLine)
+            DispatchQueue.main.async { onRevealed() }
         }
         coordinator.footer.isHidden = review == nil
         coordinator.hint.isHidden = review == nil
@@ -718,6 +735,8 @@ private struct ShownDiff: Equatable {
     let blocks: [String]
     /// Ignoring whitespace can turn changed lines into unchanged ones under the same headers.
     let ignoresWhitespace: Bool
+    /// Moved symbols are found after the diff first shows.
+    let moves: [MoveMark]
 }
 
 /// A view to lay between a diff's rows, such as the review threads on a line. Its id names it

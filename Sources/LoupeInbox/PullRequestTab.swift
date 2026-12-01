@@ -227,6 +227,12 @@ public final class PullRequestTab: Identifiable {
     private var fileGraphs: [DiffRange: DiffState<FileGraph>] = [:]
     /// The searches for each range's dependencies underway, which a second ask waits for.
     @ObservationIgnored private var dependencySearches: [DiffRange: Task<Void, Never>] = [:]
+    /// The symbols each choice of changes moves or renames, once found.
+    private var movedSymbols: [ChangesKey: MovedSymbols] = [:]
+    private var moveSearches: [ChangesKey: Task<Void, Never>] = [:]
+    /// A line for the diff to bring into view, as following a moved symbol's note asks; the
+    /// diff clears it once shown.
+    public var revealingLine: DiffAnchor?
 
     init(opened: PullRequestSummary, lists: PullRequestListModel, store: PullRequestStore, differ: PullRequestDiffer, client: GitHubClient, candidates: ReviewerCandidates, emojis: EmojiCatalog, sleep: @escaping @Sendable (Duration) async throws -> Void) {
         id = opened.id
@@ -577,6 +583,7 @@ public final class PullRequestTab: Identifiable {
             shownChoice = .all
             shownIgnoresWhitespace = false
             keepSelection(in: review.changes, over: review.range)
+            await findMoves()
             return await findDependencies()
         }
         let key = ChangesKey(range: range, ignoresWhitespace: ignoringWhitespace)
@@ -586,6 +593,7 @@ public final class PullRequestTab: Identifiable {
             shownChoice = choice
             shownIgnoresWhitespace = ignoringWhitespace
             keepSelection(in: changes, over: range)
+            await findMoves()
             return await findDependencies()
         case .diffing:
             pendingChoice = choice
@@ -605,7 +613,42 @@ public final class PullRequestTab: Identifiable {
         shownChoice = choice
         shownIgnoresWhitespace = ignoringWhitespace
         if case let .ready(changes) = state { keepSelection(in: changes, over: range) }
+        await findMoves()
         await findDependencies()
+    }
+
+    /// Finds the symbols the shown changes move or rename, once per choice of changes, off the
+    /// main thread as it parses every changed file.
+    public func findMoves() async {
+        guard let key = shownChangesKey, case let .ready(changes)? = shownChanges, movedSymbols[key] == nil else { return }
+        if let search = moveSearches[key] { return await search.value }
+        let files = changes.files
+        let search = Task {
+            movedSymbols[key] = await Task.detached(priority: .userInitiated) { MovedSymbols(files: files) }.value
+            moveSearches[key] = nil
+        }
+        moveSearches[key] = search
+        await search.value
+    }
+
+    /// Whether the shown changes' moved symbols are still being looked for.
+    public var isFindingMoves: Bool {
+        shownChangesKey.map { moveSearches[$0] != nil } ?? false
+    }
+
+    /// The ends of moved symbols in a file of the shown changes, once found.
+    public func moves(in path: String) -> [MoveMark] {
+        shownChangesKey.flatMap { movedSymbols[$0] }?.marks(in: path) ?? []
+    }
+
+    /// Goes to the other end of a moved symbol: its file selected, and its line brought into view.
+    public func showMove(to anchor: DiffAnchor) {
+        selectedFile = anchor.path
+        revealingLine = anchor
+    }
+
+    private var shownChangesKey: ChangesKey? {
+        shownRange.map { ChangesKey(range: $0, ignoresWhitespace: shownIgnoresWhitespace) }
     }
 
     /// The changes over `range`. Ignoring whitespace, git leaves out the files only whitespace
@@ -1687,6 +1730,8 @@ public final class PullRequestTab: Identifiable {
             packageLockChanges = [:]
             fileGraphs = [:]
             dependencySearches = [:]
+            movedSymbols = [:]
+            moveSearches = [:]
             contextExpansions.reset()
             keepSelection(in: review.changes, over: review.range)
             reloading = nil
@@ -1694,6 +1739,7 @@ public final class PullRequestTab: Identifiable {
             phase = .ready(review)
             // Turned on or off while this was being diffed.
             if hidesWhitespace != ignoring { await show(.all, ignoringWhitespace: hidesWhitespace) }
+            await findMoves()
             await findDependencies()
         } catch {
             phase = .failed(error.localizedDescription)
