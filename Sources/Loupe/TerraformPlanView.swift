@@ -474,6 +474,6 @@ private func bandColor(_ action: TerraformPlanOutline.Action) -> NSColor {
     switch action {
     case .create: DiffColors.additionBackground
     case .delete, .replace: DiffColors.deletionBackground
-    case .update, .read, .none: .quaternarySystemFill
+    case .update, .read, .none, .forget: .quaternarySystemFill
     }
 }

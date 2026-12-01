@@ -138,13 +138,13 @@ extension [CheckContext] {
 
 /// A run's page: `https://<host>/app/<org>/<workspace>/runs/<run id>`, or with
 /// `/workspaces/<workspace>` as Terraform Cloud's newer links have it.
-struct TerraformRunLink {
-    let organization: String
-    let workspace: String
-    let runId: String
-    let url: URL
+public struct TerraformRunLink: Sendable {
+    public let organization: String
+    public let workspace: String
+    public let runId: String
+    public let url: URL
 
-    init?(url string: String) {
+    public init?(url string: String) {
         guard let url = URL(string: string), url.scheme?.lowercased() == "https" else { return nil }
         let parts = url.pathComponents.filter { $0 != "/" }
         guard parts.count >= 5, parts[0] == "app", let runs = parts.lastIndex(of: "runs"), runs >= 3, runs + 1 < parts.count,

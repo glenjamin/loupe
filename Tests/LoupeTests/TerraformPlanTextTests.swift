@@ -61,6 +61,44 @@ struct TerraformPlanTextTests {
             """)
     }
 
+    @Test func whatARemovedBlockForgetsIsSaidToBeLeftAloneAndIsntCounted() {
+        let plan = TerraformPlan(resourceChanges: [
+            TerraformPlan.ResourceChange(
+                address: "module.honeycomb.honeycombio_dataset_definition.error[\"app\"]", type: "honeycombio_dataset_definition", name: "error",
+                actionReason: "delete_because_no_resource_config",
+                change: .init(actions: ["forget"], before: .object(["column": .string("derived.error"), "id": .string("3454311798")]))
+            ),
+            TerraformPlan.ResourceChange(
+                address: "module.honeycomb.honeycombio_derived_column.unused", type: "honeycombio_derived_column", name: "unused",
+                actionReason: "delete_because_no_resource_config",
+                change: .init(actions: ["delete"], before: .object(["alias": .string("unused"), "id": .string("d1")]))
+            ),
+        ])
+
+        let shown = shownText(TerraformPlanText.render(plan))
+
+        #expect(shown == """
+              # module.honeycomb.honeycombio_dataset_definition.error["app"] will no longer be managed by Terraform, but will not be destroyed
+              # (destroy = false is set in the configuration)
+              . resource "honeycombio_dataset_definition" "error" {
+                  - column = "derived.error" -> null
+                  - id     = "3454311798" -> null
+                }
+
+              # module.honeycomb.honeycombio_derived_column.unused will be destroyed
+              # (because honeycombio_derived_column.unused is not in configuration)
+              - resource "honeycombio_derived_column" "unused" {
+                  - alias = "unused" -> null
+                  - id    = "d1" -> null
+                }
+
+            Plan: 0 to add, 0 to change, 1 to destroy.
+
+            """)
+        let outline = TerraformPlanOutline(plan)
+        #expect(outline.resources.map(\.action) == [.forget, .delete], "only the destroy reads as destroying")
+    }
+
     @Test func sensitiveValuesAreNeverShown() {
         let plan = TerraformPlan(resourceChanges: [
             TerraformPlan.ResourceChange(

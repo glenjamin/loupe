@@ -8,6 +8,8 @@ import LoupeModel
 public struct TerraformPlanOutline {
     public enum Action: Sendable, Equatable {
         case none, create, delete, update, replace, read
+        /// No longer managed, but left alone rather than destroyed.
+        case forget
     }
 
     public struct Resource: Identifiable {
@@ -197,7 +199,8 @@ private func actionColor(_ action: TerraformPlanOutline.Action) -> NSColor {
     case .delete, .replace: DiffColors.dangerText
     case .update: DiffColors.attentionText
     case .read: DiffColors.syntaxConstant
-    case .none: .secondaryLabelColor
+    // Not red, as nothing is destroyed.
+    case .none, .forget: .secondaryLabelColor
     }
 }
 

@@ -118,7 +118,11 @@ public enum TerraformPlanText {
             default: ("must be ", "replaced", "")
             }
         case .read: ("will be read during apply", "", "")
-        case .none: ("will be imported", "", "")
+        case .forget where resource.deposed != nil: ("will be removed from Terraform state, but ", "will not be destroyed", "")
+        case .forget: ("will no longer be managed by Terraform, but ", "will not be destroyed", "")
+        case .createThenForget: ("must be replaced, but the existing object will not be destroyed", "", "")
+        case .none where resource.change.importing != nil: ("will be imported", "", "")
+        case .none: ("has an unrecognised change: \(resource.change.actions.joined(separator: ", "))", "", "")
         }
     }
 
@@ -136,6 +140,9 @@ public enum TerraformPlanText {
             }
         case .none:
             if resource.previousAddress != nil { return [] }
+        case .forget, .createThenForget:
+            if resource.deposed != nil { reasons.append("left over from a partially-failed replacement of this instance") }
+            reasons.append("destroy = false is set in the configuration")
         default:
             break
         }
@@ -147,7 +154,7 @@ public enum TerraformPlanText {
     private static func deleteReason(_ resource: TerraformPlan.ResourceChange) -> String? {
         let index = resource.address.hasSuffix("]") ? resource.address.lastIndex(of: "[").map { String(resource.address[$0...]) } : nil
         switch resource.actionReason {
-        case "delete_because_no_resource_config": return "because \(resource.address) is not in configuration"
+        case "delete_because_no_resource_config": return "because \(resource.type).\(resource.name) is not in configuration"
         case "delete_because_no_module": return "because its module is not in configuration"
         case "delete_because_count_index": return "because index \(index ?? "") is out of range for count"
         case "delete_because_each_key": return "because key \(index ?? "") is not in for_each map"
@@ -169,9 +176,9 @@ public enum TerraformPlanText {
         switch symbol {
         case .create, .read:
             children = renderer.objectChildren(nil, values.after, symbol: .create, path: [], topLevel: true)
-        case .delete:
+        case .delete, .forget:
             children = renderer.objectChildren(values.before, nil, symbol: .delete, path: [], topLevel: true)
-        case .update, .replace, .none:
+        case .update, .replace, .createThenForget, .none:
             children = renderer.objectChildren(values.before, values.after, symbol: .update, path: [], topLevel: true)
         }
         return ([Line(depth: 0, symbol: symbol, runs: open)] + children + [Line(depth: 0, symbol: .none, runs: [Run("}")])]).map(\.styled)
@@ -249,6 +256,10 @@ private struct Values {
 private enum Symbol: Equatable {
     case none, create, delete, update, read
     case replace(createFirst: Bool)
+    /// Left alone but no longer managed, as a `removed` block with `destroy = false` asks.
+    case forget
+    /// Replaced, the existing object left alone rather than destroyed.
+    case createThenForget
 
     init(actions: [String]) {
         switch actions {
@@ -258,6 +269,8 @@ private enum Symbol: Equatable {
         case ["read"]: self = .read
         case ["delete", "create"]: self = .replace(createFirst: false)
         case ["create", "delete"]: self = .replace(createFirst: true)
+        case ["forget"]: self = .forget
+        case ["create", "forget"]: self = .createThenForget
         default: self = .none
         }
     }
@@ -272,6 +285,8 @@ private enum Symbol: Equatable {
         case .read: [Run(" "), Run("<=", .symbol(.read))]
         case .replace(createFirst: false): [Run("-", .symbol(.delete)), Run("/"), Run("+", .symbol(.create))]
         case .replace(createFirst: true): [Run("+", .symbol(.create)), Run("/"), Run("-", .symbol(.delete))]
+        case .forget: [Run("  "), Run(".", .symbol(.forget))]
+        case .createThenForget: [Run("+", .symbol(.create)), Run("/"), Run(".", .symbol(.forget))]
         }
     }
 
@@ -283,6 +298,8 @@ private enum Symbol: Equatable {
         case .update: .update
         case .read: .read
         case .replace: .replace
+        case .forget: .forget
+        case .createThenForget: .create
         }
     }
 }
@@ -681,12 +698,12 @@ private func sgr(_ line: [Run]) -> String {
     line.map { run in
         let codes: String? = switch run.role {
         case .symbol(.create): "32"
-        case .symbol(.delete), .symbol(.replace): "31"
+        case .symbol(.delete), .symbol(.replace), .symbol(.forget): "31"
         case .symbol(.update): "33"
         case .symbol(.read): "36"
         case .address, .heading: "1"
         case .noChanges: "1;32"
-        case .action(.delete), .action(.replace): "1;31"
+        case .action(.delete), .action(.replace), .action(.forget): "1;31"
         case .comment: "90"
         case .forcesReplacement: "31"
         case .arrow: "33"

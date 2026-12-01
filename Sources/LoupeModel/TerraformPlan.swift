@@ -28,7 +28,8 @@ public struct TerraformPlan: Sendable, Equatable, Decodable {
         resourceChanges.reduce(.zero) { counts, change in
             var counts = counts
             let actions = change.change.actions
-            if actions.contains("create") { counts.add += 1 }
+            // As Terraform counts them: an object left alone by a `removed` block is neither.
+            if actions == ["create"] || actions.contains("create") && actions.contains("delete") { counts.add += 1 }
             if actions.contains("delete") { counts.destroy += 1 }
             if actions == ["update"] { counts.change += 1 }
             if change.change.importing != nil { counts.import += 1 }
