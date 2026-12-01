@@ -10,6 +10,9 @@ public final class DiffTextView: NSTextView {
     public var onExpand: ((ContextExpansion) -> Void)?
     /// Called with the other end of a moved symbol when its note is clicked.
     public var onMoveClick: ((DiffAnchor) -> Void)?
+    /// Called with the new file's lines to reveal when a hunk header's "Show whole function"
+    /// is clicked.
+    public var onRevealScope: ((ClosedRange<Int>) -> Void)?
     /// The row to hold still on screen when the clicked expansion arrives, and how far below
     /// the top of the view it was.
     private var heldRow: (row: HeldRow, offset: CGFloat)?
@@ -96,13 +99,13 @@ public final class DiffTextView: NSTextView {
     }
 
 
-    /// The threads and comment cards laid over the rows, and the "+" while it's shown, which a
-    /// text view's own children leave out.
+    /// The threads and comment cards laid over the rows, the "+" while it's shown, and the
+    /// "Show whole function" links in view, which a text view's own children leave out.
     public override func accessibilityChildren() -> [Any]? {
         let children = super.accessibilityChildren() ?? []
         let laid: [NSView] = blockViews.values.sorted { $0.frame.minY < $1.frame.minY } + [commentButton]
         let missing = laid.filter { view in !view.isHidden && !children.contains { ($0 as AnyObject) === view } }
-        return children + missing
+        return children + missing + scopeRevealButtons()
     }
 
     @objc private func commentClicked() {
@@ -291,7 +294,7 @@ public final class DiffTextView: NSTextView {
     /// The expand arrows act on the first click, as buttons do, even in a window not yet active.
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         guard let event, let rendered, let index = characterIndex(under: convert(event.locationInWindow, from: nil)),
-              rendered.expansion(at: index) != nil || rendered.moveTarget(at: index) != nil
+              rendered.expansion(at: index) != nil || rendered.moveTarget(at: index) != nil || rendered.scopeReveal(at: index) != nil
         else { return super.acceptsFirstMouse(for: event) }
         return true
     }
@@ -302,6 +305,9 @@ public final class DiffTextView: NSTextView {
             hold(rowAt: index, for: expansion, in: rendered)
             onExpand?(expansion)
             return
+        }
+        if event.clickCount == 1, let rendered, let index = characterIndex(under: point), let reveal = rendered.scopeReveal(at: index) {
+            return revealScope(reveal, at: index, in: rendered)
         }
         if event.clickCount == 1, let rendered, let index = characterIndex(under: point), let target = rendered.moveTarget(at: index) {
             onMoveClick?(target)
@@ -442,6 +448,41 @@ public final class DiffTextView: NSTextView {
             return
         }
         heldRow = (held, top - visibleRect.minY)
+    }
+
+    /// Asks for a scope's hidden lines, holding the definition's first line where the header
+    /// was when lines come above, so it starts where the reader clicked, else the header.
+    private func revealScope(_ reveal: ScopeReveal, at index: Int, in rendered: RenderedDiff) {
+        guard let row = rendered.row(at: index), let top = top(ofRow: row) else { return }
+        let path = rendered.rowAnchors[(row + 1)...].lazy.compactMap { $0 }.first?.path
+        if reveal.revealsAbove, let path {
+            heldRow = (.line(DiffAnchor(path: path, side: .right, line: reveal.lines.lowerBound)), top - visibleRect.minY)
+        } else {
+            heldRow = (.hunkHeader(reveal.hunk), top - visibleRect.minY)
+        }
+        onRevealScope?(reveal.lines)
+    }
+
+    /// A button for each "Show whole function" in view, over its text, as assistive apps can't
+    /// see links drawn in the text.
+    private func scopeRevealButtons() -> [NSAccessibilityElement] {
+        guard let rendered, let layoutManager, let textContainer, let textStorage, let window else { return [] }
+        let origin = textContainerOrigin
+        let shown = visibleRect.offsetBy(dx: -origin.x, dy: -origin.y)
+        let glyphs = layoutManager.glyphRange(forBoundingRect: shown, in: textContainer)
+        let characters = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        guard NSMaxRange(characters) <= textStorage.length else { return [] }
+        var buttons: [NSAccessibilityElement] = []
+        textStorage.enumerateAttribute(.diffScopeReveal, in: characters) { value, range, _ in
+            guard let reveal = value as? ScopeReveal else { return }
+            let bounds = layoutManager.boundingRect(forGlyphRange: layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil), in: textContainer)
+            let frame = window.convertToScreen(convert(bounds.offsetBy(dx: origin.x, dy: origin.y), to: nil))
+            let label = (textStorage.string as NSString).substring(with: range)
+            buttons.append(ScopeRevealButton(label: label, frame: frame, parent: self) { [weak self] in
+                self?.revealScope(reveal, at: range.location, in: rendered)
+            })
+        }
+        return buttons
     }
 
     /// The first row in view, from the top, whose line is still in `next`, and how far below
@@ -630,6 +671,25 @@ private extension NSColor {
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             ? NSColor(srgbRed: 0.73, green: 0.5, blue: 0.13, alpha: 0.25)
             : NSColor(srgbRed: 1, green: 0.85, blue: 0.2, alpha: 0.3)
+    }
+}
+
+/// A hunk header's "Show whole function", as assistive apps see it.
+private final class ScopeRevealButton: NSAccessibilityElement {
+    private let press: () -> Void
+
+    init(label: String, frame: NSRect, parent: NSView, press: @escaping () -> Void) {
+        self.press = press
+        super.init()
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(label)
+        setAccessibilityFrame(frame)
+        setAccessibilityParent(parent)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        press()
+        return true
     }
 }
 

@@ -16,6 +16,9 @@ public final class ContextExpansions {
     @ObservationIgnored private var reading: [FileVersion: Task<[String]?, Never>] = [:]
     /// Each file's diff with what's been revealed in it.
     private var expanded: [ExpandedFile: FileDiff] = [:]
+    /// Each file's definitions at a commit, once parsed; nil for a language without a grammar.
+    private var parsed: [FileVersion: FileDefinitions?] = [:]
+    @ObservationIgnored private var parsing: [FileVersion: Task<FileDefinitions?, Never>] = [:]
 
     init(differ: PullRequestDiffer) {
         self.differ = differ
@@ -53,6 +56,39 @@ public final class ContextExpansions {
         reading[version] = nil
         if let lines { texts[version] = lines }
         return lines
+    }
+
+    /// The file's definitions at `oid`, parsed from its text once, off the main thread.
+    func definitions(of path: String, at oid: String, in checkout: URL) async -> FileDefinitions? {
+        let version = FileVersion(path: path, oid: oid)
+        if let done = parsed[version] { return done }
+        if let underway = parsing[version] { return await underway.value }
+        let task = Task<FileDefinitions?, Never> {
+            guard let lines = await lines(of: path, at: oid, in: checkout) else { return nil }
+            return await Task.detached { FileDefinitions(path: path, text: lines.joined(separator: "\n")) }.value
+        }
+        parsing[version] = task
+        let definitions = await task.value
+        parsing[version] = nil
+        // A failed read is tried again next time, as for the text.
+        if texts[version] != nil { parsed[version] = .some(definitions) }
+        return definitions
+    }
+
+    /// Where each of the file's hunks over `range` is, once the file at the range's head is
+    /// parsed; empty until then.
+    func scopes(of file: FileDiff, in range: DiffRange) -> [HunkScope?] {
+        let head = FileVersion(path: file.path, oid: range.head)
+        guard let lines = texts[head], let new = parsed[head] ?? nil else { return [] }
+        let old = parsed[FileVersion(path: file.oldPath, oid: range.base)] ?? nil
+        return shown(file, in: range).scopes(new: new, old: old, newLineCount: lines.count)
+    }
+
+    /// Reveals every hidden line of the file in `lines` over `range`, as the arrows would.
+    func reveal(_ file: FileDiff, _ lines: ClosedRange<Int>, in range: DiffRange, checkout: URL) async {
+        guard file.canExpandContext, let text = await self.lines(of: file.path, at: range.head, in: checkout) else { return }
+        let key = ExpandedFile(file, in: range)
+        expanded[key] = (expanded[key] ?? file).revealing(lines, newFile: text)
     }
 
     /// Reveals more of the file over `range`, reading its text at the range's head first if
@@ -94,10 +130,29 @@ extension PullRequestTab {
     }
 
     /// Reads the file at the head of the changes shown, so the lines after its last hunk can
-    /// be offered too.
+    /// be offered too, and parses it to say where each hunk is; for hunks that only remove
+    /// lines, the file at the base too.
     public func readContext(of file: FileDiff) async {
         guard let checkout, let range = shownRange, file.canExpandContext else { return }
-        _ = await contextExpansions.lines(of: file.path, at: range.head, in: checkout)
+        _ = await contextExpansions.definitions(of: file.path, at: range.head, in: checkout)
+        if file.hunks.contains(where: { !$0.lines.contains(where: \.isAddition) }) {
+            _ = await contextExpansions.definitions(of: file.oldPath, at: range.base, in: checkout)
+        }
+    }
+
+    /// Where each of the file's hunks, as shown, is by the definitions around its changes, with
+    /// what "Show whole function" would reveal; empty until the file is read and parsed, or
+    /// when there's no checkout to read it from. `file` is its diff as produced.
+    public func hunkScopes(of file: FileDiff) -> [HunkScope?] {
+        guard checkout != nil, let range = shownRange, file.canExpandContext else { return [] }
+        return contextExpansions.scopes(of: file, in: range)
+    }
+
+    /// Reveals the hidden lines of the file in `lines` of its new side, as "Show whole
+    /// function" asks; `file` is its diff as produced.
+    public func revealScope(of file: FileDiff, lines: ClosedRange<Int>) async {
+        guard let checkout, let range = shownRange else { return }
+        await contextExpansions.reveal(file, lines, in: range, checkout: checkout)
     }
 
     /// Reveals more of the file's unchanged lines; `file` is its diff as produced.
@@ -135,6 +190,16 @@ extension PullRequestTab {
             if let hunk = built[updated.threads[index].id] { updated.threads[index].diffHunk = hunk }
         }
         if updated != conversation { conversation = updated }
+    }
+}
+
+private extension FileDiff {
+    /// Its path on the old side.
+    var oldPath: String {
+        switch change {
+        case .renamed(let from, _), .copied(let from, _): from
+        case .added, .deleted, .modified: path
+        }
     }
 }
 

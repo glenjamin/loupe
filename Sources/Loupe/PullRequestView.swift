@@ -752,7 +752,8 @@ struct FileDetail: View {
             commentRange: { tab.commentRange(from: $0, to: $1) }, commented: tab.commentedAnchors(of: shown),
             whitespace: WhitespaceToggle(hides: tab.hidesWhitespace) { Task { await tab.setHidesWhitespace(!tab.hidesWhitespace) } },
             moves: tab.moves(in: file.path), onShowMove: { tab.showMove(to: $0) },
-            revealLine: tab.revealingLine.flatMap { $0.path == file.path ? $0 : nil }, onRevealed: { tab.revealingLine = nil }
+            revealLine: tab.revealingLine.flatMap { $0.path == file.path ? $0 : nil }, onRevealed: { tab.revealingLine = nil },
+            scopes: tab.hunkScopes(of: file), onRevealScope: { lines in Task { await tab.revealScope(of: file, lines: lines) } }
         )
         // Read when shown, so the lines after the last hunk can be offered as well.
         .task(id: ShownFile(choice: tab.shownChoice, path: file.path)) { await tab.readContext(of: file) }

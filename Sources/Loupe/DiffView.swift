@@ -40,6 +40,10 @@ struct DiffView: View {
     /// A line to bring into view, and what to call once it's shown.
     var revealLine: DiffAnchor?
     var onRevealed: () -> Void = {}
+    /// Where each hunk is, named in its header, which offers to show the rest of it.
+    var scopes: [HunkScope?] = []
+    /// Reveals the new file's lines a hunk header's "Show whole function" asks for.
+    var onRevealScope: (ClosedRange<Int>) -> Void = { _ in }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -71,7 +75,8 @@ struct DiffView: View {
                 DiffTextScrollView(
                     file: file, onAnchorClick: onAnchorClick, review: review, expandable: expandable, onExpand: onExpand, blocks: (image?.block).map { [$0] + blocks } ?? blocks,
                     commentable: commentable, onComment: onComment, commentRange: commentRange, commented: commented,
-                    moves: moves, onShowMove: onShowMove, revealLine: revealLine, onRevealed: onRevealed
+                    moves: moves, onShowMove: onShowMove, revealLine: revealLine, onRevealed: onRevealed,
+                    scopes: scopes, onRevealScope: onRevealScope
                 )
                 if let markdown, markdown.isRendered {
                     RenderedMarkdownView(preview: markdown)
@@ -240,6 +245,8 @@ private struct DiffTextScrollView: NSViewRepresentable {
     let onShowMove: (DiffAnchor) -> Void
     let revealLine: DiffAnchor?
     let onRevealed: () -> Void
+    let scopes: [HunkScope?]
+    let onRevealScope: (ClosedRange<Int>) -> Void
     @AppStorage(DiffSettings.wrapLinesKey) var wrapLines = DiffSettings.wrapLinesDefault
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -273,6 +280,7 @@ private struct DiffTextScrollView: NSViewRepresentable {
         coordinator.textView.onAnchorClick = onAnchorClick
         coordinator.textView.onExpand = onExpand
         coordinator.textView.onMoveClick = onShowMove
+        coordinator.textView.onRevealScope = onRevealScope
         coordinator.textView.commentableAnchors = commentable
         coordinator.textView.onComment = onComment
         coordinator.textView.commentRange = commentRange
@@ -282,13 +290,13 @@ private struct DiffTextScrollView: NSViewRepresentable {
         scroll.verticalScrollElasticity = review == nil ? .allowed : .none
         coordinator.textView.wrapsLines = wrapLines
         // The same file shown anew, as when more of it is revealed, keeps the reader's place.
-        let shown = ShownDiff(path: file.path, headers: file.hunks.map(\.header), expandable: expandable, blocks: blocks.map(\.id), ignoresWhitespace: file.ignoresWhitespace, moves: moves)
+        let shown = ShownDiff(path: file.path, headers: file.hunks.map(\.header), expandable: expandable, blocks: blocks.map(\.id), ignoresWhitespace: file.ignoresWhitespace, moves: moves, scopes: scopes)
         if coordinator.shown != shown {
             let isSameFile = coordinator.shown?.path == file.path
             coordinator.shown = shown
             if !isSameFile { coordinator.dropPull() }
             let sized = blocks.map { DiffBlock(id: $0.id, placement: $0.placement, height: coordinator.blockHeights[$0.id] ?? Coordinator.estimatedBlockHeight) }
-            coordinator.textView.show(RenderedDiff(file: file, expandable: expandable, blocks: sized, moves: moves), keepingPlace: isSameFile)
+            coordinator.textView.show(RenderedDiff(file: file, expandable: expandable, blocks: sized, moves: moves, scopes: scopes), keepingPlace: isSameFile)
         }
         coordinator.showBlocks(blocks)
         coordinator.textView.commentedAnchors = commented
@@ -737,6 +745,8 @@ private struct ShownDiff: Equatable {
     let ignoresWhitespace: Bool
     /// Moved symbols are found after the diff first shows.
     let moves: [MoveMark]
+    /// Hunks' scopes are parsed after it first shows, and change as lines are revealed.
+    let scopes: [HunkScope?]
 }
 
 /// A view to lay between a diff's rows, such as the review threads on a line. Its id names it

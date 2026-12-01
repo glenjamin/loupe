@@ -4,8 +4,8 @@ import Foundation
 /// theirs, so a run against the fixtures can diff those PRs, list their commits and lay their
 /// review threads: atrium #2928, awaiting the viewer's review, whose conversation is the one
 /// `FakeConversations` serves, with its threads' files, and which conflicts with master, moved on
-/// since; and the viewer's own gazette #272 and
-/// #273, stacked on it. Each checkout is `<directory>/<name>`, as the app looks for one, its
+/// since; and the viewer's own gazette #272, a change in the middle of a method, and #273,
+/// stacked on it. Each checkout is `<directory>/<name>`, as the app looks for one, its
 /// origin and the contributor's clone beside it under `.origins`, and what each PR's branch holds
 /// is written to `branches.json` for `FixtureGitHub` to serve. Every commit has the same date,
 /// so a build always makes the same oids.
@@ -73,12 +73,12 @@ public enum FixtureCheckouts {
             "README.md": "# gazette\n\nServes panels from their cache.\n",
             "go.mod": "module github.com/tamarinworks/gazette\n\ngo 1.22\n",
             "cmd/gazette/main.go": "package main\n\nimport (\n\t\"fmt\"\n\n\t\"github.com/tamarinworks/gazette/panel\"\n)\n\nfunc main() {\n\tpanel.Serve()\n}\n\n" + describe(name: "describe"),
-            "panel/cache.go": "package panel\n\n// Write stores the panel, every time it's asked to.\nfunc (c *Cache) Write(p Panel) error {\n\treturn c.store.Put(p.Key, p)\n}\n",
+            "panel/cache.go": cache(skippingUnchanged: false),
         ])
         let master = try await repo.git(["rev-parse", "HEAD"], in: repo.contributorDirectory)
         try await repo.switchTo("skip-panel-cache-writes", creatingFrom: "master")
         let skip = try await repo.commit([
-            "panel/cache.go": "package panel\n\n// Write stores the panel unless the cache already holds it unchanged.\nfunc (c *Cache) Write(p Panel) error {\n\tif held, ok := c.store.Get(p.Key); ok && held.Equal(p) {\n\t\treturn nil\n\t}\n\treturn c.store.Put(p.Key, p)\n}\n",
+            "panel/cache.go": cache(skippingUnchanged: true),
         ], message: "Skip panel cache writes that wouldn't change anything")
         try await repo.push(asPullRequest: 272)
         try await repo.switchTo("serve-batchcachestatus-gazette", creatingFrom: "skip-panel-cache-writes")
@@ -110,6 +110,34 @@ public enum FixtureCheckouts {
     private static func branch(_ repository: String, _ number: Int, base: String, commits: [String], conflicting: Bool = false) throws -> Branch {
         Branch(repository: repository, number: number, base: base, commits: commits, committedAt: try Date(committedAt, strategy: .iso8601), conflicting: conflicting)
     }
+}
+
+/// gazette's panel cache. #272 has `Write` skip a panel the cache already holds, partway
+/// through the method, so some of it is hidden above and below the change.
+private func cache(skippingUnchanged: Bool) -> String {
+    let skip = skippingUnchanged ? "\tif held, ok := c.store.Get(p.Key); ok && held.Equal(p) {\n\t\treturn nil\n\t}\n" : ""
+    return """
+        package panel
+
+        // Write stores the panel in the cache.
+        func (c *Cache) Write(p Panel) error {
+        \tif p.Key == "" {
+        \t\treturn errors.New("a panel needs a key")
+        \t}
+        \tc.mu.Lock()
+        \tdefer c.mu.Unlock()
+
+        """ + skip + """
+        \tc.writes++
+        \tc.log.Printf("writing %s", p.Key)
+        \tif err := c.store.Put(p.Key, p); err != nil {
+        \t\treturn err
+        \t}
+        \tc.written[p.Key] = time.Now()
+        \treturn nil
+        }
+
+        """
 }
 
 /// gazette's summary of a batch for its logs, named `name`, with no newline after it.

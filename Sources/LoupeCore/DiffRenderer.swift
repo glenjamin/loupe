@@ -64,6 +64,8 @@ public extension NSAttributedString.Key {
     static let diffMoved = NSAttributedString.Key("Loupe.diffMoved")
     /// Marks a moved symbol's note, holding the `DiffAnchor` of the symbol's other end.
     static let diffMoveTarget = NSAttributedString.Key("Loupe.diffMoveTarget")
+    /// Marks a hunk header's "Show whole function", holding the `ScopeReveal` it asks for.
+    static let diffScopeReveal = NSAttributedString.Key("Loupe.diffScopeReveal")
 }
 
 /// One file's diff as a single attributed string, with a gutter of old/new line numbers.
@@ -85,11 +87,13 @@ public struct RenderedDiff {
     /// With `expandable`, hunk headers carry controls that reveal the unchanged lines around
     /// them, as GitHub's expand arrows do. Each of `blocks` gets an empty row of its height,
     /// left out of copies, for a view to be laid over. Each of `moves` notes where its symbol
-    /// moved from or to on its first line, and tints the lines that only moved muted.
+    /// moved from or to on its first line, and tints the lines that only moved muted. Each
+    /// hunk's header names its scope, from `scopes`, in place of git's function context, and
+    /// offers to show the rest of it while some is hidden.
     /// The code's size, unless a size is given.
     public static let fontSize: CGFloat = 13
 
-    public init(file: FileDiff, fontSize: CGFloat = RenderedDiff.fontSize, expandable: ExpandableContext? = nil, blocks: [DiffBlock] = [], moves: [MoveMark] = []) {
+    public init(file: FileDiff, fontSize: CGFloat = RenderedDiff.fontSize, expandable: ExpandableContext? = nil, blocks: [DiffBlock] = [], moves: [MoveMark] = [], scopes: [HunkScope?] = []) {
         let width = max(3, String(file.maxLineNumber).count)
         // Two right-aligned numbers and the marker, two spaces apart, then a tab out to the code.
         let style = Style(fontSize: fontSize, gutterColumns: width * 2 + 5)
@@ -113,14 +117,14 @@ public struct RenderedDiff {
             anchors.append(anchor)
         }
 
-        func addHeaderRow(body: String, controls offered: [ExpansionControl]) {
+        func addHeaderRow(body: String, controls offered: [ExpansionControl], note: String = "") {
             var offset = out.length
             for control in offered {
                 let length = (control.label as NSString).length
                 controls.append((NSRange(location: offset, length: length), control))
                 offset += length
             }
-            addRow(gutter: offered.map(\.label).joined() + "\t", body: body, kind: .hunkHeader, anchor: nil)
+            addRow(gutter: offered.map(\.label).joined() + "\t", body: body, note: note, kind: .hunkHeader, anchor: nil)
         }
 
         var unplaced = BlockQueue(blocks)
@@ -144,10 +148,21 @@ public struct RenderedDiff {
         let keptNew = Set(moves.filter { $0.side == .right }.flatMap(\.kept))
         var movedRows: [NSRange] = []
         var noteRanges: [(range: NSRange, mark: MoveMark)] = []
+        var revealRanges: [(range: NSRange, reveal: ScopeReveal, help: String)] = []
 
         for (index, hunk) in file.hunks.enumerated() {
             hunkRows.append(rows.count)
-            addHeaderRow(body: hunk.header, controls: expandable == nil ? [] : ExpansionControl.above(hunk: index, in: file))
+            let scope = scopes.indices.contains(index) ? scopes[index] : nil
+            let reveal = scope?.reveal.map { ScopeReveal(hunk: index, lines: $0, revealsAbove: $0.lowerBound < hunk.newLines.lowerBound) }
+            let label = scope.map { "Show whole \($0.noun)" } ?? ""
+            addHeaderRow(
+                body: scope.map { String(hunk.header.dropLast(hunk.section.count)) + " " + $0.crumbs.joined(separator: HunkScope.separator) } ?? hunk.header,
+                controls: expandable == nil ? [] : ExpansionControl.above(hunk: index, in: file),
+                note: reveal == nil ? "" : MoveKey.gap + label
+            )
+            if let reveal, let scope, let row = rows.last {
+                revealRanges.append((NSRange(location: row.start + row.length - 1 - row.note, length: row.note), reveal, "Show all of \(scope.crumbs.last ?? scope.noun)"))
+            }
             // Blocks can come between lines, so each line's row is kept to pair modified lines.
             var lineRows: [Int] = []
             let enclosing = syntax == nil ? nil : enclosingLine(of: hunk)
@@ -219,6 +234,14 @@ public struct RenderedDiff {
                 let close = header.range(of: "@@", range: NSRange(location: min(2, header.length), length: max(0, header.length - 2)))
                 let ranges = close.location == NSNotFound ? header.length : NSMaxRange(close)
                 attributed.addAttributes(style.hunkHeader, range: NSRange(location: row.start + row.gutter, length: ranges))
+                // A scope's separators are muted too, so its names read apart.
+                var search = NSRange(location: ranges, length: header.length - ranges - row.note)
+                while search.length > 0 {
+                    let found = header.range(of: HunkScope.separator, range: search)
+                    guard found.location != NSNotFound else { break }
+                    attributed.addAttributes(style.hunkHeader, range: NSRange(location: row.start + row.gutter + found.location, length: found.length))
+                    search = NSRange(location: NSMaxRange(found), length: NSMaxRange(search) - NSMaxRange(found))
+                }
             }
         }
         for range in emphasis {
@@ -244,6 +267,14 @@ public struct RenderedDiff {
                     attributed.addAttribute(.foregroundColor, value: NSColor.linkColor, range: NSRange(location: note.location + found.location, length: found.length))
                 }
             }
+        }
+        for (range, reveal, help) in revealRanges {
+            // As a moved symbol's note: left out of copies, the gap before it in the code's font.
+            let gap = (MoveKey.gap as NSString).length
+            attributed.addAttributes([.diffGutter: true], range: range)
+            let label = NSRange(location: range.location + gap, length: range.length - gap)
+            attributed.addAttributes(style.note, range: label)
+            attributed.addAttributes([.foregroundColor: NSColor.linkColor, .diffScopeReveal: reveal, .toolTip: help, .cursor: NSCursor.pointingHand], range: label)
         }
         for (range, control) in controls {
             attributed.addAttributes(style.control, range: range)
@@ -303,6 +334,12 @@ public struct RenderedDiff {
     /// The row of a line, by its anchor.
     public func row(of anchor: DiffAnchor) -> Int? {
         rowAnchors.firstIndex(of: anchor)
+    }
+
+    /// What the "Show whole function" at a UTF-16 character offset reveals, if one is there.
+    public func scopeReveal(at characterIndex: Int) -> ScopeReveal? {
+        guard characterIndex >= 0, characterIndex < text.length else { return nil }
+        return text.attribute(.diffScopeReveal, at: characterIndex, effectiveRange: nil) as? ScopeReveal
     }
 
     /// What the expand control at a UTF-16 character offset reveals, if one is there.

@@ -93,7 +93,77 @@ struct ContextExpansionTests {
         #expect(tab.hasRevealedContext(of: inCommit))
         #expect(tab.expandedFile(inCommit).hunks[0].newStart == 1)
     }
+
+    @Test func eachHunkSaysWhichFunctionItsInAndCanShowAllOfIt() async throws {
+        let app = try await ExpansionApp()
+        let repo = try await FakeRepository()
+        let pullRequest = try await app.pushPullRequest(in: repo, changing: "server.go", from: server, to: server.replacingOccurrences(of: "w.Write(s.name)", with: "w.Write([]byte(s.name))"))
+        let tab = try await app.open(pullRequest)
+        let diff = try #require(tab.file("server.go"))
+        #expect(tab.hunkScopes(of: diff).isEmpty, "known once the file is read")
+
+        await tab.readContext(of: diff)
+        let scope = try #require(tab.hunkScopes(of: diff).first ?? nil)
+        #expect(scope.crumbs == ["func (s *Server) Handle"])
+        #expect(scope.noun == "function")
+        #expect(scope.reveal == 8...19)
+
+        await tab.revealScope(of: diff, lines: 8...19)
+        let shown = tab.expandedFile(diff)
+        #expect(shown.hunks.map(\.newLines) == [8..<20], "the method from its signature to its closing brace")
+        #expect(shown.hunks[0].lines.first?.text == "func (s *Server) Handle(w Writer, r *Request) {")
+        #expect(tab.hunkScopes(of: diff).map { $0?.reveal } == [nil], "nothing more to show")
+        #expect(tab.hunkScopes(of: diff).first??.crumbs == ["func (s *Server) Handle"])
+
+        // Hiding what's revealed offers it again.
+        tab.collapseContext(of: diff)
+        #expect(tab.hunkScopes(of: diff).first??.reveal == 8...19)
+    }
+
+    @Test func aHunkThatOnlyRemovesLinesIsPlacedByTheFileItRemovesThemFrom() async throws {
+        let app = try await ExpansionApp()
+        let repo = try await FakeRepository()
+        let pullRequest = try await app.pushPullRequest(in: repo, changing: "server.go", from: server, to: server.replacingOccurrences(of: "\tprintln(text)\n", with: ""))
+        let tab = try await app.open(pullRequest)
+        let diff = try #require(tab.file("server.go"))
+        #expect(diff.hunks.allSatisfy { !$0.lines.contains(where: \.isAddition) })
+
+        await tab.readContext(of: diff)
+        // The new file's `log` is just the lines around where the removed one was, so only the
+        // base's says the removal was inside it.
+        let scope = try #require(tab.hunkScopes(of: diff).first ?? nil)
+        #expect(scope.crumbs == ["func (s *Server) log"])
+        #expect(scope.reveal == nil, "all of it shows already")
+    }
 }
+
+/// A Go server whose `Handle` is long enough to be partly hidden around a change in its middle.
+private let server = """
+    package server
+
+    type Server struct {
+    \tname  string
+    \tcount int
+    }
+
+    func (s *Server) Handle(w Writer, r *Request) {
+    \tif r == nil {
+    \t\treturn
+    \t}
+    \ts.count++
+    \ts.log("handling")
+    \tw.Write(s.name)
+    \ts.log("handled")
+    \ts.flush()
+    \ts.done++
+    \ts.close()
+    }
+
+    func (s *Server) log(text string) {
+    \tprintln(text)
+    }
+
+    """
 
 /// The app's models over the PR fixture and an in-memory store.
 @MainActor
@@ -125,6 +195,20 @@ private struct ExpansionApp {
         changed.replaceSubrange(9...9, with: ["10a", "10b", "10c"])
         try await repo.commit(["app.go": changed.joined(separator: "\n") + "\n"], message: "Change app.go")
         let head = try await repo.commit(["new.go": "package app\n"], message: "Add new.go")
+        try await repo.push(asPullRequest: listed.number)
+        try await github.edit(listed.id) { $0.headRefOid = head; $0.baseRefOid = branchPoint }
+        await tabs.lists.refresh()
+        return try #require(tabs.lists.pullRequest(id: listed.id))
+    }
+
+    /// Makes the first to-review PR change `path` from `old` to `new`.
+    func pushPullRequest(in repo: FakeRepository, changing path: String, from old: String, to new: String) async throws -> PullRequestSummary {
+        let listed = try #require(tabs.lists.pullRequests(in: .toReview).first)
+        try await store.updateLocalRepos(saving: [LocalRepo(nameWithOwner: listed.repository, path: repo.checkout, verifiedAt: .now)])
+        let branchPoint = try await repo.commit([path: old], message: "Start")
+        try await repo.push()
+        try await repo.switchTo("feature", creatingFrom: "main")
+        let head = try await repo.commit([path: new], message: "Change \(path)")
         try await repo.push(asPullRequest: listed.number)
         try await github.edit(listed.id) { $0.headRefOid = head; $0.baseRefOid = branchPoint }
         await tabs.lists.refresh()

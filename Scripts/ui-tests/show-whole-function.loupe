@@ -1,0 +1,28 @@
+# A hunk's header names the function its change is in, in place of git's line, and offers
+# "Show whole function", which reveals the rest of the function from the checkout and no more;
+# once it all shows, the button goes.
+wait settled
+open tamarinworks/gazette#272
+wait settled
+
+click image #doc
+wait until text "panel/cache.go" in #file-header
+wait until button "Show whole function"
+expect textarea has value ~"@@ func (c *Cache) Write    Show whole function"
+expect textarea has no value ~"a panel needs a key"
+expect textarea has no value ~"c.written[p.Key]"
+snap scope-offered textarea
+appearance dark
+snap scope-offered-dark textarea
+appearance light
+
+click button "Show whole function"
+wait until button "Show whole function" missing
+expect textarea has value ~"func (c *Cache) Write(p Panel) error {"
+expect textarea has value ~"a panel needs a key"
+expect textarea has value ~"c.written[p.Key] = time.Now()"
+expect textarea has no value ~"// Write stores the panel"
+expect textarea has value ~"@@ func (c *Cache) Write"
+snap scope-shown textarea
+appearance dark
+snap scope-shown-dark textarea
