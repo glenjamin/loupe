@@ -27,6 +27,9 @@ if [ "${1:-}" = "--run" ]; then
   if [ -f "$config" ]; then cp "$config" "$run/config.json"; fi
   id="com.glenmailer.Loupe.uitest.$name"
   defaults delete "$id" >/dev/null 2>&1 || true
+  # A script's own saved settings, as a launch after an earlier one would find them.
+  settings="${script%.loupe}.defaults.plist"
+  if [ -f "$settings" ]; then defaults import "$id" "$settings"; fi
   start=$(now_ms)
   status=0
   LOUPE_FIXTURES="$run" LOUPE_SNAPSHOT_SCRIPT="$root/$script" LOUPE_SNAPSHOT_DIR="$out" \

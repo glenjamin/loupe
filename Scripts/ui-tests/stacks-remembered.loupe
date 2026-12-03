@@ -1,0 +1,7 @@
+# A stack folded in the lists at an earlier launch is still folded; unfolding it is remembered too.
+wait settled
+expect button ~"gazette #272"
+expect button ~"gazette #273" missing
+snap stack-still-folded
+action "Show stacked PRs" on button ~"gazette #272"
+wait until button ~"gazette #273"

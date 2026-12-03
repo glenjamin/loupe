@@ -25,10 +25,13 @@ struct TodoListView: View {
     @State private var showsOverAMonth = true
     /// Lists the PRs quiet for over six months, for this session only.
     @State private var showsOverSixMonths = false
-    /// The stacks whose PRs above the bottom one are listed, by the bottom PR's id.
-    @State private var expandedStacks: Set<String> = []
+    /// The stacks whose PRs above the bottom one are listed, by the bottom PR's id, kept across
+    /// launches.
+    @AppStorage("todoExpandedStacks") private var expandedStackIds = ""
     /// The list's width, which its rows take half of.
     @State private var width: CGFloat = 0
+
+    private var expandedStacks: Binding<Set<String>> { Binding(lines: $expandedStackIds) }
 
     var body: some View {
         let todo = model.todo()
@@ -138,7 +141,7 @@ struct TodoListView: View {
         let isReview = row.list == .toReview
         let stack = row.stackAbove.map { count in
             StackDisclosure(count: count, isExpanded: showsStack(of: row.id), isHeldOpen: model.isSearching) {
-                if expandedStacks.contains(row.id) { expandedStacks.remove(row.id) } else { expandedStacks.insert(row.id) }
+                if expandedStacks.wrappedValue.contains(row.id) { expandedStacks.wrappedValue.remove(row.id) } else { expandedStacks.wrappedValue.insert(row.id) }
             }
         }
         return Button { model.open(pullRequest) } label: {
@@ -166,7 +169,7 @@ struct TodoListView: View {
     /// Whether the PRs stacked on the row's are listed under it: when asked, or while searching,
     /// as those left are matches.
     private func showsStack(of id: String) -> Bool {
-        expandedStacks.contains(id) || model.isSearching
+        expandedStacks.wrappedValue.contains(id) || model.isSearching
     }
 
     /// How far each PR in a stack is stepped in from the one below it, as in the lists.

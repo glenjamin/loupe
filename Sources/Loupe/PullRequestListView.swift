@@ -240,13 +240,16 @@ struct PullRequestColumn: View {
     @State private var selection: PullRequestSummary.ID?
     /// Lists the PRs held back as stale, for this session only.
     @State private var showsStale = false
-    /// The stacks whose PRs above the bottom one are hidden, by the bottom PR's id.
-    @State private var foldedStacks: Set<String> = []
+    /// The stacks whose PRs above the bottom one are hidden, by the bottom PR's id, kept across
+    /// launches.
+    @AppStorage(foldedStacksKey) private var foldedStackIds = ""
+
+    private var foldedStacks: Binding<Set<String>> { Binding(lines: $foldedStackIds) }
 
     var body: some View {
         let listing = model.listing(in: list, includingClosed: showsClosed, includingStale: showsStale)
         let pullRequests = listing.map(\.pullRequest)
-        let rows = stackRows(listing, folded: model.isSearching ? [] : foldedStacks)
+        let rows = stackRows(listing, folded: model.isSearching ? [] : foldedStacks.wrappedValue)
         let closed = model.recentlyClosedMatches(in: list, includingClosed: showsClosed)
         VStack(alignment: .leading, spacing: 0) {
             Text("\(title) (\(pullRequests.count))")
@@ -265,7 +268,7 @@ struct PullRequestColumn: View {
                             .selectionDisabled()
                     }
                     ForEach(rows) { row in
-                        ListedRow(listed: row.listed, list: list, showsAuthor: showsAuthor, model: model, stack: disclosure(for: row, folded: $foldedStacks, model: model))
+                        ListedRow(listed: row.listed, list: list, showsAuthor: showsAuthor, model: model, stack: disclosure(for: row, folded: foldedStacks, model: model))
                     }
                     if !closed.isEmpty {
                         RecentlyClosedHeading(count: closed.count)
@@ -300,8 +303,11 @@ struct ReviewColumn: View {
     @State private var selection: PullRequestSummary.ID?
     /// The stages whose PRs held back as stale are listed, for this session only.
     @State private var showingStale: Set<ReviewStage> = []
-    /// The stacks whose PRs above the bottom one are hidden, by the bottom PR's id.
-    @State private var foldedStacks: Set<String> = []
+    /// The stacks whose PRs above the bottom one are hidden, by the bottom PR's id, kept across
+    /// launches.
+    @AppStorage(foldedStacksKey) private var foldedStackIds = ""
+
+    private var foldedStacks: Binding<Set<String>> { Binding(lines: $foldedStackIds) }
 
     var body: some View {
         let rows = rows
@@ -320,7 +326,7 @@ struct ReviewColumn: View {
                         .foregroundStyle(.secondary)
                         .selectionDisabled()
                 case let .pullRequest(row):
-                    ListedRow(listed: row.listed, list: .toReview, showsAuthor: true, model: model, stack: disclosure(for: row, folded: $foldedStacks, model: model))
+                    ListedRow(listed: row.listed, list: .toReview, showsAuthor: true, model: model, stack: disclosure(for: row, folded: foldedStacks, model: model))
                 case let .stale(stage, count):
                     StaleToggle(count: count, isShown: Binding {
                         showingStale.contains(stage)
@@ -346,7 +352,7 @@ struct ReviewColumn: View {
             let listing = model.listing(in: .toReview, stage: stage, includingClosed: showsClosed, includingStale: showingStale.contains(stage))
             let stale = model.staleCount(in: .toReview, stage: stage, includingClosed: showsClosed)
             return [.heading(stage, count: listing.count)]
-                + (listing.isEmpty ? [.empty(stage)] : stackRows(listing, folded: model.isSearching ? [] : foldedStacks).map(ReviewRow.pullRequest))
+                + (listing.isEmpty ? [.empty(stage)] : stackRows(listing, folded: model.isSearching ? [] : foldedStacks.wrappedValue).map(ReviewRow.pullRequest))
                 + (stale > 0 ? [.stale(stage, count: stale)] : [])
         }
     }
@@ -836,5 +842,18 @@ private func disclosure(for row: StackRow, folded: Binding<Set<String>>, model: 
         StackDisclosure(count: count, isExpanded: model.isSearching || !folded.wrappedValue.contains(row.id), isHeldOpen: model.isSearching) {
             if folded.wrappedValue.contains(row.id) { folded.wrappedValue.remove(row.id) } else { folded.wrappedValue.insert(row.id) }
         }
+    }
+}
+
+/// The defaults key holding the lists' folded stacks.
+private let foldedStacksKey = "foldedStacks"
+
+extension Binding where Value == Set<String> {
+    /// A set of ids kept as a string of one id per line, as the user defaults hold them.
+    init(lines: Binding<String>) {
+        self.init(
+            get: { Set(lines.wrappedValue.split(separator: "\n").map(String.init)) },
+            set: { lines.wrappedValue = $0.sorted().joined(separator: "\n") }
+        )
     }
 }
