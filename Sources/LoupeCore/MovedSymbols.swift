@@ -113,7 +113,8 @@ public struct MoveMark: Sendable, Equatable {
             note = "Renamed \(direction) \(there.name)"
             location = nil
         } else {
-            note = "Moved \(direction) \(place)" + (move.isRenamed ? " · renamed \(direction) \(there.name)" : "")
+            let naming = if !move.isRenamed || there.name.isEmpty { "" } else if here.name.isEmpty { " · named \(there.name)" } else { " · renamed \(direction) \(there.name)" }
+            note = "Moved \(direction) \(place)" + naming
             location = place
         }
         help = side == .right ? "Show where this came from" : "Show where this went"
@@ -169,7 +170,7 @@ private func candidates(in files: [FileDiff]) -> [Candidate]? {
         for hunk in file.hunks {
             let context = enclosingLine(of: hunk)
             for side in HunkSide.both(of: hunk) where side.changedCount >= minimumLines {
-                found += side.candidates(parsedBy: parser, context: context).map { definition in
+                found += side.candidates(parsedBy: parser, context: context, allowsJSX: ["javascript", "jsx", "tsx"].contains(language.rawValue)).map { definition in
                     Candidate(file: index, side: side.side, group: family + "/" + definition.group, name: definition.name, lines: definition.lines, tokens: definition.tokens, hash: definition.hash, grams: definition.grams, at: definition.at, body: definition.body)
                 }
             }
@@ -199,8 +200,8 @@ private func match(_ candidates: [Candidate]) -> [(from: Int, to: Int, exact: Bo
     }
     func accept(_ from: Int, _ to: Int, exact: Bool) -> Bool {
         let isInPlace = inPlace(from, to)
-        // Removed and added where they were under the same name is an edit, not a move.
-        if isInPlace, candidates[from].name == candidates[to].name { return false }
+        // Removed and added where they were under the same name, or given one, is an edit.
+        if isInPlace, candidates[from].name == candidates[to].name || candidates[from].name.isEmpty || candidates[to].name.isEmpty { return false }
         matched.append((from, to, exact, isInPlace))
         take(from)
         take(to)
@@ -267,7 +268,9 @@ private func match(_ candidates: [Candidate]) -> [(from: Int, to: Int, exact: Bo
     for index in ranked {
         let pair = pairs[index]
         guard pair.matchable, !consumed.contains(pair.from), !consumed.contains(pair.to) else { continue }
-        let needed = candidates[pair.from].name == candidates[pair.to].name ? sameNameSimilarity : renamedSimilarity
+        // A function written inline has no name to have changed.
+        let (fromName, toName) = (candidates[pair.from].name, candidates[pair.to].name)
+        let needed = fromName == toName || fromName.isEmpty || toName.isEmpty ? sameNameSimilarity : renamedSimilarity
         guard pair.similarity >= needed,
               pair.similarity - max(rival(of: pair.from, besides: index), rival(of: pair.to, besides: index)) >= margin
         else { continue }
@@ -347,16 +350,19 @@ private struct HunkSide {
         code.append(line.text, mappedTo: nil, length: 0)
     }
 
-    /// The definitions on this side the diff nearly all changed, from parsing it alone and led
-    /// by the line git names as enclosing it, which puts a hunk inside a class back in it.
-    func candidates(parsedBy parser: Parser, context: String?) -> [Definition] {
+    /// The definitions on this side the diff nearly all changed, from parsing it alone, led by
+    /// the line git names as enclosing it, which puts a hunk inside a class back in it, and for
+    /// JSX inside an element, which puts a hunk of attributes back in one. Any parsed with
+    /// errors in it are left out, as a fragment can read as something it isn't.
+    func candidates(parsedBy parser: Parser, context: String?, allowsJSX: Bool) -> [Definition] {
         let balanced = code.balanced
-        var found = definitions(in: balanced.text + balanced.trailer, rowOffset: 0, parsedBy: parser)
-        if let context {
-            for definition in definitions(in: context + "\n" + balanced.text + balanced.trailer, rowOffset: 1, parsedBy: parser)
-            where !found.contains(where: { $0.lines == definition.lines }) {
-                found.append(definition)
-            }
+        let text = balanced.text + balanced.trailer
+        var parses = [definitions(in: text, rowOffset: 0, parsedBy: parser)]
+        if let context { parses.append(definitions(in: context + "\n" + text, rowOffset: 1, parsedBy: parser)) }
+        if allowsJSX { parses.append(definitions(in: "<_\n" + text + "\n/>", rowOffset: 1, parsedBy: parser)) }
+        var found: [Definition] = []
+        for definition in parses.joined() where !definition.hasError && !found.contains(where: { $0.lines == definition.lines }) {
+            found.append(definition)
         }
         return found
     }
@@ -396,11 +402,14 @@ private struct HunkSide {
         guard first >= 0, last < lines.count, lines[first].changed, let name = definitionName(node, in: source) else { return nil }
         let code = (first...last).filter(wordRows.contains)
         guard code.count >= minimumLines, code.count(where: { lines[$0].changed }) * 5 >= code.count * minimumChangedFifths else { return nil }
-        let start = tokens.partitioningIndex { $0.location >= node.range.location }
-        let stop = tokens.partitioningIndex { $0.location >= NSMaxRange(node.range) }
+        // A function assigned to a name is fingerprinted without the name, to match it written
+        // inline.
+        let function = node.nodeType == "variable_declarator" ? node.child(byFieldName: "value") ?? node : node
+        let start = tokens.partitioningIndex { $0.location >= function.range.location }
+        let stop = tokens.partitioningIndex { $0.location >= NSMaxRange(function.range) }
         guard stop - start >= minimumTokens else { return nil }
         // Its own name, bare or quoted, is masked, so a rename keeps the body's fingerprint.
-        let masked = Set([name, "\"\(name)\"", "'\(name)'", "`\(name)`"].map(fnv))
+        let masked = name.isEmpty ? [] : Set([name, "\"\(name)\"", "'\(name)'", "`\(name)`"].map(fnv))
         let stream = tokens[start..<stop].map { masked.contains($0.hash) ? nameMark : $0.hash }
         var grams = Set<UInt64>()
         for index in 0..<(stream.count - 3) {
@@ -408,7 +417,7 @@ private struct HunkSide {
         }
         let at = side == .left ? (lines[first].nextNew - 1)...lines[last].nextNew : nil
         let body = lines[first...last].map { $0.text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
-        return Definition(group: group, name: name, lines: lines[first].number...lines[last].number, tokens: stream.count, hash: stream.reduce(0xCBF2_9CE4_8422_2325) { ($0 ^ $1) &* 0x100_0000_01B3 }, grams: grams, at: at, body: body)
+        return Definition(group: group, name: name, lines: lines[first].number...lines[last].number, tokens: stream.count, hash: stream.reduce(0xCBF2_9CE4_8422_2325) { ($0 ^ $1) &* 0x100_0000_01B3 }, grams: grams, at: at, body: body, hasError: node.hasError)
     }
 }
 
@@ -421,6 +430,7 @@ private struct Definition {
     let grams: Set<UInt64>
     let at: ClosedRange<Int>?
     let body: [String]
+    let hasError: Bool
 }
 
 private struct Token {
@@ -450,12 +460,18 @@ private func definitionGroup(_ node: Node) -> String? {
     if callableTypes.contains(type) { return "callable" }
     if typeTypes.contains(type) { return "type" }
     // A function assigned to a name, as scripts often define them.
-    if type == "variable_declarator", let value = node.child(byFieldName: "value")?.nodeType,
-       ["arrow_function", "function_expression", "function"].contains(value) {
+    if type == "variable_declarator", let value = node.child(byFieldName: "value")?.nodeType, functionValueTypes.contains(value) {
+        return "callable"
+    }
+    // A function written where it's used, such as a handler passed inline, which can be pulled
+    // out into a named one or back.
+    if functionValueTypes.contains(type), node.parent?.nodeType != "variable_declarator" {
         return "callable"
     }
     return nil
 }
+
+private let functionValueTypes: Set<String> = ["arrow_function", "function_expression", "function"]
 
 private let callableTypes: Set<String> = [
     "function_declaration", "function_definition", "function_item", "method_declaration", "method_definition",
@@ -470,6 +486,9 @@ private let typeTypes: Set<String> = [
 
 /// A definition's name: its `name` field, through C's declarators, or its first identifier.
 private func definitionName(_ node: Node, in source: NSString) -> String? {
+    if let type = node.nodeType, functionValueTypes.contains(type) {
+        return node.child(byFieldName: "name").map { source.substring(with: $0.range) } ?? ""
+    }
     var current = node
     for _ in 0..<4 {
         if let name = current.child(byFieldName: "name") { return source.substring(with: name.range) }

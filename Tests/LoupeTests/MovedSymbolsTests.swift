@@ -107,6 +107,86 @@ struct MovedSymbolsTests {
         #expect(new.greenComponent > new.redComponent && new.redComponent < moved.redComponent)
     }
 
+    @Test func anInlineHandlerPulledOutIntoANamedFunctionSaysWhereItWent() throws {
+        let diff = """
+            diff --git a/profile-panel.tsx b/profile-panel.tsx
+            --- a/profile-panel.tsx
+            +++ b/profile-panel.tsx
+            @@ -20,6 +20,32 @@ const ProfilePanel = ({ profile, onClose }: Props) => {
+                 : fields;
+             
+            +  const save = async (values: Record<string, unknown>) => {
+            +    setError(undefined);
+            +
+            +    try {
+            +      await updateProfile({
+            +        variables: {
+            +          input: {
+            +            id: profile.id,
+            +            name: nameField ? String(values[nameField.name] ?? '') : '',
+            +            // The server wants every field as a flat list of strings.
+            +            fields: Object.entries(values).map(([key, value]) => ({
+            +              key,
+            +              value: value === null || value === undefined ? '' : String(value),
+            +            })),
+            +          },
+            +        },
+            +        refetchQueries: kind === 'team' ? ['TeamMembers'] : [],
+            +      });
+            +
+            +      notify('Profile updated');
+            +      refresh();
+            +      onClose();
+            +    } catch (e) {
+            +      setError(messageOf(e) || 'The profile could not be saved.');
+            +    }
+            +  };
+            +
+               return (
+                 <Panel isOpen={isOpen} onClose={onClose}>
+                   <Form
+            @@ -40,34 +66,7 @@ const ProfilePanel = ({ profile, onClose }: Props) => {
+                     fields={fields}
+                     title="Edit profile"
+            -        onSubmit={async (values) => {
+            -          setError(undefined);
+            -
+            -          try {
+            -            await updateProfile({
+            -              variables: {
+            -                input: {
+            -                  id: profile.id,
+            -                  name: nameField
+            -                    ? String(values[nameField.name] ?? '')
+            -                    : '',
+            -                  // The server wants every field as a flat list of strings.
+            -                  fields: Object.entries(values).map(([key, value]) => ({
+            -                    key,
+            -                    value:
+            -                      value === null || value === undefined ? '' : String(value),
+            -                  })),
+            -                },
+            -              },
+            -            });
+            -
+            -            notify('Profile updated');
+            -            refresh();
+            -            onClose();
+            -          } catch (e) {
+            -            setError(messageOf(e) || 'The profile could not be saved.');
+            -          }
+            -        }}
+            +        onSubmit={save}
+                   />
+                 </Panel>
+               );
+
+            """
+        let moves = MovedSymbols(files: Diff(parsing: diff).files).marks(in: "profile-panel.tsx")
+
+        #expect(moves.map(\.note).sorted() == ["Moved from line 42", "Moved to line 22 · named save"])
+    }
+
     @Test func aBodyAddedTwiceOrRemovedTwiceMatchesNothing() throws {
         let twoCopies = MovedSymbols(files: Diff(parsing: deleted("report.go", "package report\n\n" + summarize()) + added("a.go", "package report\n\n" + summarize()) + added("b.go", "package report\n\n" + summarize())).files)
         #expect(twoCopies.moves.isEmpty)
