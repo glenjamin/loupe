@@ -126,6 +126,22 @@ struct FileOrderTests {
         ])
     }
 
+    @Test func testsFollowingOneFileAreOrderedByTheHelpersTheyUseEitherWayUp() async throws {
+        let app = try await ThreadsApp()
+        let pullRequest = try await app.pushPullRequest(startingWith: ["go.mod": "module example.com/shop\n\ngo 1.22\n"], changing: [
+            "relay/relay.go": "package relay\n\nfunc Run() {}\n",
+            "relay/helper_test.go": "package relay\n\nfunc started() { Run() }\n",
+            "relay/relay_test.go": "package relay\n\nimport \"testing\"\n\nfunc TestRun(t *testing.T) { started() }\n",
+        ])
+        let tab = try await app.open(pullRequest)
+
+        await tab.setFileOrder(.topDown)
+        #expect(outline(tab) == ["group", "  relay/relay.go", "  relay/relay_test.go", "  relay/helper_test.go"])
+
+        await tab.setFileOrder(.bottomUp)
+        #expect(outline(tab) == ["group", "  relay/relay.go", "  relay/helper_test.go", "  relay/relay_test.go"])
+    }
+
     @Test func goFilesInOnePackageUseThoseDefiningTheTopLevelNamesTheyReferTo() async throws {
         let app = try await ThreadsApp()
         let pullRequest = try await app.pushPullRequest(changing: [

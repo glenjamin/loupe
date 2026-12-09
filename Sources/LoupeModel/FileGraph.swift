@@ -11,16 +11,16 @@ public enum FileOrder: Sendable, Hashable, CaseIterable {
     case bottomUp
 }
 
-/// The changed files and the links between them, for listing them in dependency order. Files
-/// joined by links, however indirectly, are grouped, largest group first; those linked to none
-/// of the others come last, as one standalone group. A file's companions follow it either way
-/// up, ordered with it as one: its type declarations, then its stories, then its tests, so each
-/// is read with what it's for; a README follows the last of the files it describes. Files of one
-/// small module are grouped but not ordered by it. A group's interfaces, such as the `.proto`
-/// files its code is generated from, and what they use, lead it either way up, as what the rest
-/// is built on and offers. Ties, and
-/// files that use each other in a cycle, keep the order the directory tree lists them in, so
-/// files with no links between them list as the tree does.
+/// The changed files and the links between them, for listing them in dependency order. Files joined
+/// by links, however indirectly, are grouped, largest group first; those linked to none of the
+/// others come last, as one standalone group. A file's companions follow it either way up, ordered
+/// with it as one: its type declarations, then its stories, then its tests, each kind ordered by
+/// their use of each other, so each is read with what it's for; a README follows the last of the
+/// files it describes. Files of one small module are grouped but not ordered by it. A group's
+/// interfaces, such as the `.proto` files its code is generated from, and what they use, lead it
+/// either way up, as what the rest is built on and offers. Ties, and files that use each other in a
+/// cycle, keep the order the directory tree lists them in, so files with no links between them list
+/// as the tree does.
 public struct FileGraph: Sendable, Equatable {
     public struct Group: Sendable, Equatable {
         public let files: [String]
@@ -82,7 +82,10 @@ public struct FileGraph: Sendable, Equatable {
         let subjects = files.filter { subject(of: $0) == $0 }
         var following: [String: [String]] = [:]
         for path in files where subject(of: path) != path { following[subject(of: path), default: []].append(path) }
-        for (subject, paths) in following { following[subject] = paths.sorted { companions[$0]!.reason < companions[$1]!.reason } }
+        for (subject, paths) in following {
+            following[subject] = Dictionary(grouping: paths) { companions[$0]!.reason }.sorted { $0.key < $1.key }
+                .flatMap { byUse($0.value, usersFirst: order == .topDown) }
+        }
         var contracted: [String: Set<String>] = [:]
         var joins: [String: Set<String>] = [:]
         for link in links where subject(of: link.to) != subject(of: link.from) {
@@ -115,6 +118,14 @@ public struct FileGraph: Sendable, Equatable {
 
     public func ordered(_ order: FileOrder) -> [String] {
         groups(order).flatMap(\.files)
+    }
+
+    /// `paths`, in the tree's order, ordered by their uses of each other alone.
+    private func byUse(_ paths: [String], usersFirst: Bool) -> [String] {
+        let within = Set(paths)
+        let uses = links.filter { within.contains($0.from) && within.contains($0.to) && !$0.reason.isCompanion && $0.reason != .module && $0.reason != .describes }
+            .reduce(into: [String: Set<String>]()) { $0[$1.from, default: []].insert($1.to) }
+        return IndexedGraph(files: paths, dependencies: uses, joins: [:]).ordered(Array(paths.indices), usersFirst: usersFirst).map { paths[$0] }
     }
 
     /// `ordered` with each file describing others, a README, moved to after the last of them.
