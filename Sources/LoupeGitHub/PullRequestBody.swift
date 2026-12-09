@@ -19,6 +19,18 @@ extension GitHubClient {
         try await updatePullRequest(UpdatePullRequestInput(pullRequestId: pullRequestId, title: title))
     }
 
+    /// Makes `baseRefName` the PR's base branch, which it would merge into.
+    public func changeBase(of pullRequestId: String, to baseRefName: String) async throws {
+        let input = UpdatePullRequestInput(pullRequestId: pullRequestId, baseRefName: baseRefName)
+        let _: UpdatePullRequestResponse = try await query(Self.changeBaseMutation, variables: UpdatePullRequestVariables(input: input))
+    }
+
+    static let changeBaseMutation = """
+        mutation($input: UpdatePullRequestInput!) {
+          changeBase: updatePullRequest(input: $input) { pullRequest { id } }
+        }
+        """
+
     static let pullRequestBodyQuery = """
         query($id: ID!) {
           node(id: $id) { ... on PullRequest { body } }
@@ -57,6 +69,7 @@ private struct UpdatePullRequestInput: Encodable, Sendable {
     /// Left out when nil, so only what's given changes.
     var title: String?
     var body: String?
+    var baseRefName: String?
 }
 
 private struct UpdatePullRequestResponse: Decodable {}

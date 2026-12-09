@@ -49,11 +49,14 @@ public enum MergeBlocker: Sendable, Equatable {
     /// Stacked on open PR `number`, the bottom of its stack, which merges first. `cascades` when
     /// GitHub's own stack links them, as merging there would merge every PR below it too.
     case stacked(on: Int, cascades: Bool)
+    /// Based on branch `base`, which PR `number` has since merged into `into`.
+    case baseMerged(base: String, number: Int, into: String)
 
     /// A few words to show beside the merge button.
     public var description: String {
         switch self {
         case let .stacked(number, _): "Merge #\(number) first"
+        case let .baseMerged(_, number, _): "Base merged in #\(number)"
         case let .conflicts(base): "Conflicts with \(base)"
         case .changesRequested: "Changes requested"
         case .notApproved: "Not approved"

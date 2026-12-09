@@ -88,6 +88,33 @@ struct MergeTests {
         #expect(await app.github.mergesReceived.isEmpty)
     }
 
+    @Test func aPullRequestOnABranchSinceMergedIsBlockedUntilRetargetedOntoWhereItWent() async throws {
+        let app = try await MergeApp()
+        let below = try await app.github.openPullRequest(number: 940, by: FakeGitHub.viewer)
+        let above = try await app.github.openPullRequest(number: 941, by: FakeGitHub.viewer)
+        try await app.github.stack(above.id, on: below.id, linked: false)
+        try await app.github.edit(above.id) { $0.reviewDecision = "APPROVED" }
+        try await app.github.setMergeState(of: above.id, "CLEAN")
+        // Merged with its branch kept, so GitHub leaves the PR above based on it.
+        try await app.github.merge(below.id)
+        await app.tabs.lists.refresh()
+        let tab = try await app.open(try #require(app.tabs.lists.pullRequest(id: above.id)))
+        let into = below.baseRefName
+
+        #expect(tab.mergeReadiness == .blocked(.baseMerged(base: below.headRefName, number: 940, into: into)))
+        await tab.merge()
+        #expect(await app.github.mergesReceived.isEmpty)
+
+        await tab.retarget()
+        #expect(await app.github.baseChangesReceived == [BaseChange(pullRequestId: above.id, baseRefName: into)])
+        #expect(tab.pullRequest.baseRefName == into, "looked up again at once")
+        #expect(tab.mergeError == nil)
+        #expect(tab.mergeReadiness == .checking, "GitHub works out afresh whether it merges there")
+        try await app.github.setMergeState(of: above.id, "CLEAN")
+        await app.tabs.lists.refresh()
+        #expect(tab.mergeReadiness == .ready)
+    }
+
     @Test func theBottomOfAStackMergesInTheBackgroundWithTheHeadLookedUpAndShowsMergedOnceDone() async throws {
         let app = try await MergeApp()
         let (bottom, top) = try await app.mergeableStack()
@@ -484,7 +511,7 @@ private struct MergeApp {
     }
 }
 
-/// Sends merges and leaving draft to the GitHub holding the PRs and everything else a tab asks
+/// Sends merges, leaving draft and base changes to the GitHub holding the PRs and everything else a tab asks
 /// to the details.
 private struct MergeTransport: HTTPTransport {
     let github: FakeGitHub
@@ -492,7 +519,7 @@ private struct MergeTransport: HTTPTransport {
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let body = request.httpBody.map { String(decoding: $0, as: UTF8.self) } ?? ""
-        let changesThePullRequest = body.contains("mergePullRequest(") || body.contains("markPullRequestReadyForReview(")
+        let changesThePullRequest = body.contains("mergePullRequest(") || body.contains("markPullRequestReadyForReview(") || body.contains("changeBase: updatePullRequest(")
             || request.url?.path().contains("/merge-async") == true
         return changesThePullRequest ? try await github.send(request) : try await details.send(request)
     }

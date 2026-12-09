@@ -61,6 +61,8 @@ actor FakeGitHub: HTTPTransport {
     private var pollInterval: Int? = 60
     /// The input of every `mergePullRequest` received, in order.
     private(set) var mergesReceived: [MergeInput] = []
+    /// Every change of a PR's base received, in order.
+    private(set) var baseChangesReceived: [BaseChange] = []
     /// The PR id of every `markPullRequestReadyForReview` received, in order.
     private(set) var readyForReviewReceived: [String] = []
     /// Every asynchronous merge asked for through REST, in order.
@@ -432,6 +434,10 @@ actor FakeGitHub: HTTPTransport {
         if body.query.contains("markPullRequestReadyForReview(") {
             return (try markReadyForReview(try require(body.variables.input).pullRequestId), httpResponse(url, status: 200))
         }
+        if body.query.contains("changeBase: updatePullRequest(") {
+            let change = try JSONDecoder().decode(BaseChangeRequest.self, from: try require(request.httpBody)).variables.input
+            return (try changeBase(change), httpResponse(url, status: 200))
+        }
         if let ids = body.variables.ids, body.query.contains("contexts"), !isStackLookup, statusLookupCost(ids) > Self.statusLookupBudget {
             statusLookups.append(ids)
             // GitHub's gateway gives up on a query that runs past its time limit.
@@ -626,6 +632,17 @@ actor FakeGitHub: HTTPTransport {
         }
         try merge(input.pullRequestId)
         return try JSONSerialization.data(withJSONObject: ["data": ["mergePullRequest": ["pullRequest": ["id": input.pullRequestId, "state": "MERGED"]]]])
+    }
+
+    /// Moves the PR onto another base branch, as GitHub does, which then works out afresh
+    /// whether it can be merged there.
+    private func changeBase(_ change: BaseChange) throws -> Data {
+        baseChangesReceived.append(change)
+        try edit(change.pullRequestId) { pullRequest in
+            pullRequest.baseRefName = change.baseRefName
+            pullRequest.mergeStateStatus = "UNKNOWN"
+        }
+        return try JSONSerialization.data(withJSONObject: ["data": ["changeBase": ["pullRequest": ["id": change.pullRequestId]]]])
     }
 
     /// Takes the PR out of draft as GitHub does, which then works out afresh whether it can be
@@ -1169,6 +1186,20 @@ struct MergeInput: Codable, Equatable {
     let pullRequestId: String
     let mergeMethod: String?
     let expectedHeadOid: String?
+}
+
+/// What an `updatePullRequest` changing a PR's base asked for.
+struct BaseChange: Codable, Equatable {
+    let pullRequestId: String
+    let baseRefName: String
+}
+
+private struct BaseChangeRequest: Decodable {
+    let variables: Variables
+
+    struct Variables: Decodable {
+        let input: BaseChange
+    }
 }
 
 /// The body of a REST asynchronous merge, in GitHub's names.

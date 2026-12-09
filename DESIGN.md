@@ -1317,3 +1317,9 @@ A common refactor takes a handler written inline, such as `onSubmit={async (valu
 ### Inside a moved function, re-wrapped lines read as moved too
 
 A moved body's lines are matched one for one, so a call wrapped onto three lines at one end and one at the other read as edited, and stayed coloured. Runs of unmatched lines now count as moved when swapping them back leaves the body reading the same to the formatting check, so only real edits stay coloured. A run can begin or end with a real edit the line match left in it, so its longest reformatted start and end count too; long runs are only tried whole. A body that doesn't parse on its own, such as a class method, gets no such help.
+
+### A PR based on a branch since merged can't be merged until it's retargeted
+
+GitHub moves a PR off its base branch only when that branch is deleted, after its own PR merges. With "Automatically delete head branches" off, or before GitHub gets to it, the PR stays based on the merged branch, and merging it merges into that branch, not where the branch went: twice from Loupe, once 14 seconds after the PR below merged. Loupe's "Merge #N first" block lifted as soon as the PR below merged, so nothing stopped it.
+
+The merge box now says "Base merged in #N" while a PR's base is the head branch of a PR known to have merged, and offers "Retarget onto <branch>", which changes the base on GitHub to the branch that PR merged into. The merge stays blocked until GitHub has worked out whether it merges there, so its checks run against the new base first. Retargeting and merging in one click was the alternative, turned down because it would merge before those checks. Only merged PRs Loupe has stored count, which covers a stack it saw open; one it never saw isn't caught.

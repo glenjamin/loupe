@@ -1238,6 +1238,28 @@ public final class PullRequestTab: Identifiable {
         }
     }
 
+    /// Moves the PR off a base branch that's since been merged onto the branch it merged into,
+    /// as GitHub does itself only when the merged branch is deleted, then looks it up again, so
+    /// the merge box waits on GitHub's view of it there. A refusal is kept to show.
+    public func retarget() async {
+        guard !isMerging, case let .blocked(.baseMerged(_, _, into)) = readinessToMerge else { return }
+        isMerging = true
+        defer { isMerging = false }
+        mergeError = nil
+        do {
+            try await client.changeBase(of: id, to: into)
+        } catch {
+            mergeError = "Couldn't change the base to \(into): \(error.localizedDescription)"
+            return
+        }
+        do {
+            try await lists.checkForChanges(to: [id])
+            try await lists.checkStatuses(of: [id])
+        } catch {
+            log("Couldn't look up \(title) after changing its base: \(error.localizedDescription)")
+        }
+    }
+
     /// Takes the draft out of draft on GitHub, then looks it up again, merge state included, so
     /// the header, its tab and the merge box show it ready for review. A refusal is kept to show.
     public func markReadyForReview() async {
@@ -1608,8 +1630,14 @@ public final class PullRequestTab: Identifiable {
 
     private var readinessToMerge: MergeReadiness? {
         guard let readiness = MergeReadiness(pullRequest) else { return nil }
-        guard readiness != .draft, let bottom = lists.stacks.bottom(under: pullRequest) else { return readiness }
-        return .blocked(.stacked(on: bottom.number, cascades: pullRequest.stackId != nil))
+        guard readiness != .draft else { return readiness }
+        if let bottom = lists.stacks.bottom(under: pullRequest) {
+            return .blocked(.stacked(on: bottom.number, cascades: pullRequest.stackId != nil))
+        }
+        if let merged = lists.stacks.mergedBase(of: pullRequest) {
+            return .blocked(.baseMerged(base: pullRequest.baseRefName, number: merged.number, into: merged.baseRefName))
+        }
+        return readiness
     }
 
     /// Fetches GitHub's suggested reviewers once a tab, sharing a fetch already on its way. A

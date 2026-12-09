@@ -11,6 +11,8 @@ public struct PullRequestStacks: Sendable {
     private let children: [String: [PullRequestSummary]]
     /// Every known member of each GitHub stack, whatever its state, by the stack's id.
     private let gitHubStacks: [String: [PullRequestSummary]]
+    /// The merged PRs known, the latest merged from each head branch, by repo and branch.
+    private let mergedHeads: [String: PullRequestSummary]
 
     /// From every PR known, in any list or none; a PR given twice is taken the first time.
     public init(_ pullRequests: [PullRequestSummary]) {
@@ -23,6 +25,12 @@ public struct PullRequestStacks: Sendable {
             if pullRequest.state == .open && byId[pullRequest.id] == nil { byId[pullRequest.id] = pullRequest }
         }
         self.gitHubStacks = gitHubStacks
+        var mergedHeads: [String: PullRequestSummary] = [:]
+        for pullRequest in pullRequests where pullRequest.state == .merged {
+            let key = Self.branchKey(pullRequest.repository, pullRequest.headRefName)
+            if (mergedHeads[key]?.mergedAt ?? .distantPast) < (pullRequest.mergedAt ?? .distantPast) { mergedHeads[key] = pullRequest }
+        }
+        self.mergedHeads = mergedHeads
         let open = byId.values.sorted { $0.number < $1.number }
         var parents: [String: String] = [:]
         for pullRequest in open {
@@ -53,6 +61,16 @@ public struct PullRequestStacks: Sendable {
     /// it isn't stacked on another.
     public func bottom(under pullRequest: PullRequestSummary) -> PullRequestSummary? {
         ancestors(of: pullRequest).last
+    }
+
+    /// The merged PR whose head branch is this open PR's base, when it isn't stacked on an open
+    /// one: GitHub only moves a PR off a merged branch when the branch is deleted, so merging it
+    /// now would merge it into that branch rather than where the branch went.
+    public func mergedBase(of pullRequest: PullRequestSummary) -> PullRequestSummary? {
+        guard pullRequest.state == .open, parents[pullRequest.id] == nil,
+              let merged = mergedHeads[Self.branchKey(pullRequest.repository, pullRequest.baseRefName)],
+              merged.baseRefName != pullRequest.baseRefName else { return nil }
+        return merged
     }
 
     /// Whether the PR is stacked on another or has one stacked on it.
@@ -151,6 +169,10 @@ public struct PullRequestStacks: Sendable {
         return open.first {
             $0.id != pullRequest.id && $0.repository.caseInsensitiveCompare(pullRequest.repository) == .orderedSame && $0.headRefName == pullRequest.baseRefName
         }
+    }
+
+    private static func branchKey(_ repository: String, _ branch: String) -> String {
+        repository.lowercased() + "\n" + branch
     }
 
     private static func isInLoop(_ id: String, _ parents: [String: String]) -> Bool {

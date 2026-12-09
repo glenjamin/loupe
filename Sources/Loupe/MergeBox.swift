@@ -33,6 +33,9 @@ struct MergeBox: View {
                     .fixedSize()
             } else {
                 reason
+                if case let .blocked(.baseMerged(_, _, into)) = readiness {
+                    retargetButton(onto: into)
+                }
             }
             // Any other PR stacked below gives the reason itself.
             if readiness == .draft, let bottom = tab.mergeFirst {
@@ -56,6 +59,14 @@ struct MergeBox: View {
                 text
             }
         }
+    }
+
+    private func retargetButton(onto base: String) -> some View {
+        Button("Retarget onto \(base)") { Task { await tab.retarget() } }
+            .buttonStyle(.link)
+            .font(.caption)
+            .fixedSize()
+            .help("Change this PR's base to \(base) on GitHub, where its old base was merged")
     }
 
     private var readyForReviewButton: some View {
@@ -266,6 +277,8 @@ extension MergeReadiness {
             "Merging this would merge #\(number) and any others below it in the stack too, so a stack is merged from the bottom, one PR at a time. Merge #\(number) first."
         case let .blocked(.stacked(number, cascades: false)):
             "This is based on \(pullRequest.baseRefName), a branch of the stack below it, so merging it would merge it into that branch. Merge #\(number) first."
+        case let .blocked(.baseMerged(base, number, into)):
+            "This is based on \(base), which #\(number) has merged into \(into), so merging it would merge it into \(base). Retarget it onto \(into) first."
         case let .blocked(blocker): "Can't merge: \(blocker.description)"
         case .checking, .draft: "GitHub is still working out whether this can be merged"
         }
