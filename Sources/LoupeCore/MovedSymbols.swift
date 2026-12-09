@@ -26,7 +26,7 @@ public struct MovedSymbols: Sendable {
             return
         }
         let moves = match(found).map { pair in
-            SymbolMove(from: end(of: found[pair.from], in: files), to: end(of: found[pair.to], in: files), isExact: pair.exact, isInPlace: pair.inPlace, edits: edits(found[pair.from].body, found[pair.to].body))
+            SymbolMove(from: end(of: found[pair.from], in: files), to: end(of: found[pair.to], in: files), isExact: pair.exact, isInPlace: pair.inPlace, edits: edits(found[pair.from], found[pair.to], in: files))
         }
         var marks: [String: [MoveMark]] = [:]
         for move in moves {
@@ -140,6 +140,7 @@ private let maximumParsedLines = 300_000
 private let maximumCandidates = 5_000
 private let maximumPairs = 60_000
 private let maximumComparedLines = 4_000
+private let maximumCutLines = 20
 
 private struct Candidate {
     let file: Int
@@ -155,6 +156,8 @@ private struct Candidate {
     let at: ClosedRange<Int>?
     /// Each line's text, whitespace squashed, to find the lines that only moved.
     let body: [String]
+    /// Its lines as written.
+    let source: [String]
 }
 
 /// Every candidate in the files, or nil when there's too much to match without missing a rival.
@@ -171,7 +174,7 @@ private func candidates(in files: [FileDiff]) -> [Candidate]? {
             let context = enclosingLine(of: hunk)
             for side in HunkSide.both(of: hunk) where side.changedCount >= minimumLines {
                 found += side.candidates(parsedBy: parser, context: context, allowsJSX: ["javascript", "jsx", "tsx"].contains(language.rawValue)).map { definition in
-                    Candidate(file: index, side: side.side, group: family + "/" + definition.group, name: definition.name, lines: definition.lines, tokens: definition.tokens, hash: definition.hash, grams: definition.grams, at: definition.at, body: definition.body)
+                    Candidate(file: index, side: side.side, group: family + "/" + definition.group, name: definition.name, lines: definition.lines, tokens: definition.tokens, hash: definition.hash, grams: definition.grams, at: definition.at, body: definition.body, source: definition.source)
                 }
             }
         }
@@ -295,8 +298,10 @@ private func end(of candidate: Candidate, in files: [FileDiff]) -> SymbolMove.En
     return SymbolMove.End(anchor: DiffAnchor(path: file.path, side: candidate.side, line: candidate.lines.lowerBound), shownPath: shownPath, name: candidate.name, lines: candidate.lines)
 }
 
-/// The offsets of the lines in each body that the other has too, in order.
-private func edits(_ old: [String], _ new: [String]) -> (old: Set<Int>, new: Set<Int>) {
+/// The offsets of the lines in each body that the other has too, in order, and of runs of lines
+/// that only reformat the other's, such as a call wrapped differently.
+private func edits(_ from: Candidate, _ to: Candidate, in files: [FileDiff]) -> (old: Set<Int>, new: Set<Int>) {
+    let (old, new) = (from.body, to.body)
     guard old.count + new.count <= maximumComparedLines else { return ([], []) }
     var keptOld = Set(old.indices)
     var keptNew = Set(new.indices)
@@ -306,7 +311,40 @@ private func edits(_ old: [String], _ new: [String]) -> (old: Set<Int>, new: Set
         case .insert(let offset, _, _): keptNew.remove(offset)
         }
     }
+    var gaps: [(old: Range<Int>, new: Range<Int>)] = []
+    var next = (old: 0, new: 0)
+    for kept in Array(zip(keptOld.sorted(), keptNew.sorted())) + [(old.count, new.count)] {
+        if kept.0 > next.old, kept.1 > next.new { gaps.append((next.old..<kept.0, next.new..<kept.1)) }
+        next = (kept.0 + 1, kept.1 + 1)
+    }
+    let (oldPath, newPath) = (files[from.file].path, files[to.file].path)
+    func reformatted(_ old: Range<Int>, _ new: Range<Int>) -> Bool {
+        reformats(new, of: to.source, as: Array(from.source[old]), path: newPath) || reformats(old, of: from.source, as: Array(to.source[new]), path: oldPath)
+    }
+    // A run can start or end with a real edit the line match left in it, so its longest
+    // reformatted start and end count too.
+    for gap in gaps {
+        var rest = gap
+        if let cut = cuts(rest, fromStart: true).first(where: { reformatted(rest.old.lowerBound..<$0.old, rest.new.lowerBound..<$0.new) }) {
+            keptOld.formUnion(rest.old.lowerBound..<cut.old)
+            keptNew.formUnion(rest.new.lowerBound..<cut.new)
+            rest = (cut.old..<rest.old.upperBound, cut.new..<rest.new.upperBound)
+        }
+        if let cut = cuts(rest, fromStart: false).first(where: { reformatted($0.old..<rest.old.upperBound, $0.new..<rest.new.upperBound) }) {
+            keptOld.formUnion(cut.old..<rest.old.upperBound)
+            keptNew.formUnion(cut.new..<rest.new.upperBound)
+        }
+    }
     return (keptOld, keptNew)
+}
+
+/// Places to cut a run into a start and an end, the longest start first, or the longest end.
+private func cuts(_ run: (old: Range<Int>, new: Range<Int>), fromStart: Bool) -> [(old: Int, new: Int)] {
+    // A long run is only compared whole.
+    guard run.old.count <= maximumCutLines, run.new.count <= maximumCutLines else { return fromStart ? [(run.old.upperBound, run.new.upperBound)] : [] }
+    let olds = fromStart ? Array(run.old.map { $0 + 1 }.reversed()) : Array(run.old)
+    let news = fromStart ? Array(run.new.map { $0 + 1 }.reversed()) : Array(run.new)
+    return olds.flatMap { old in news.map { (old, $0) } }
 }
 
 private func jaccard(_ a: Set<UInt64>, _ b: Set<UInt64>) -> Double {
@@ -416,8 +454,9 @@ private struct HunkSide {
             grams.insert(stream[index..<(index + 4)].reduce(0xCBF2_9CE4_8422_2325) { ($0 ^ $1) &* 0x100_0000_01B3 })
         }
         let at = side == .left ? (lines[first].nextNew - 1)...lines[last].nextNew : nil
-        let body = lines[first...last].map { $0.text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
-        return Definition(group: group, name: name, lines: lines[first].number...lines[last].number, tokens: stream.count, hash: stream.reduce(0xCBF2_9CE4_8422_2325) { ($0 ^ $1) &* 0x100_0000_01B3 }, grams: grams, at: at, body: body, hasError: node.hasError)
+        let source = lines[first...last].map(\.text)
+        let body = source.map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        return Definition(group: group, name: name, lines: lines[first].number...lines[last].number, tokens: stream.count, hash: stream.reduce(0xCBF2_9CE4_8422_2325) { ($0 ^ $1) &* 0x100_0000_01B3 }, grams: grams, at: at, body: body, source: source, hasError: node.hasError)
     }
 }
 
@@ -430,6 +469,7 @@ private struct Definition {
     let grams: Set<UInt64>
     let at: ClosedRange<Int>?
     let body: [String]
+    let source: [String]
     let hasError: Bool
 }
 

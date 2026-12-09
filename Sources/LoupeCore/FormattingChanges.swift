@@ -51,6 +51,17 @@ public extension FileDiff {
     }
 }
 
+/// Whether putting `old` in place of the lines at `range` in `code`, in the file at `path`, leaves
+/// it reading the same once formatting is left out. Code that doesn't parse cleanly on its own
+/// reads differently.
+func reformats(_ range: Range<Int>, of code: [String], as old: [String], path: String) -> Bool {
+    guard !range.isEmpty, !old.isEmpty, squashed(old) == squashed(Array(code[range])) else { return false }
+    guard let rules = FormattingRules(path: path), let parser = rules.parser(), let reading = rules.read(code.joined(separator: "\n"), parsedBy: parser) else { return false }
+    var undone = code
+    undone.replaceSubrange(range, with: old)
+    return rules.read(undone.joined(separator: "\n"), parsedBy: parser) == reading
+}
+
 // Files with more candidate blocks than this aren't compared, as each parses the file again.
 private let maximumBlocks = 200
 // Unchanged lines kept around changes, as git keeps them.
@@ -75,11 +86,7 @@ private struct ChangeBlock {
     /// as it does when whitespace is hidden.
     var mayBeFormatting: Bool {
         guard !old.isEmpty, !new.isEmpty, !(old + new).contains(where: \.missingNewline) else { return false }
-        return squashed(old) == squashed(new)
-    }
-
-    private func squashed(_ lines: [DiffLine]) -> String {
-        String(lines.lazy.flatMap(\.text).filter { !$0.isWhitespace && !",;()'\"".contains($0) })
+        return squashed(old.map(\.text)) == squashed(new.map(\.text))
     }
 }
 
@@ -370,3 +377,9 @@ private let wholeValueParents: Set<String> = [
     "arrow_function", "jsx_expression", "arguments", "array", "pair", "template_substitution", "await_expression",
     "spread_element", "yield_expression", "throw_statement", "expression_statement", "export_statement",
 ]
+
+/// Lines' text without whitespace or the characters formatters add or drop, to rule out
+/// changes that can't be formatting alone without parsing.
+private func squashed(_ lines: [String]) -> String {
+    String(lines.lazy.flatMap(\.self).filter { !$0.isWhitespace && !",;()'\"".contains($0) })
+}

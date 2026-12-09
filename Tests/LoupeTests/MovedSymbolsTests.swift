@@ -185,6 +185,12 @@ struct MovedSymbolsTests {
         let moves = MovedSymbols(files: Diff(parsing: diff).files).marks(in: "profile-panel.tsx")
 
         #expect(moves.map(\.note).sorted() == ["Moved from line 42", "Moved to line 22 · named save"])
+        // Lines only wrapped differently count as moved; the added refetch doesn't.
+        let named = try #require(moves.first { $0.side == .right })
+        let inline = try #require(moves.first { $0.side == .left })
+        #expect(named.kept.isSuperset(of: [30, 34]))
+        #expect(!named.kept.contains(38))
+        #expect(inline.kept.isSuperset(of: [50, 51, 52, 56, 57]))
     }
 
     @Test func aBodyAddedTwiceOrRemovedTwiceMatchesNothing() throws {
