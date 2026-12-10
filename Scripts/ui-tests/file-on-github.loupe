@@ -1,0 +1,12 @@
+# A PR file's header offers the whole file on github.com, at the shown changes' head, which a
+# snapshot run keeps from opening in the browser.
+wait settled
+open tamarinworks/atrium#2928
+wait settled
+click image #doc
+wait until button "View File on GitHub" in #file-header
+unhover
+snap file-header #file-header
+expect-no-request /blob/
+click button "View File on GitHub" in #file-header
+expect-request github.com/tamarinworks/atrium/blob/

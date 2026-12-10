@@ -66,6 +66,22 @@ struct MarkdownTests {
         #expect(tab.markdown.rendering(of: source) == .ready("<h1>Old</h1>"))
     }
 
+    @Test func eachFileLinksToItsWholeTextOnGitHubAtTheHeadOrForADeletedOneTheBase() async throws {
+        let app = try await MarkdownApp()
+        let repo = try await FakeRepository()
+        let pullRequest = try await app.pushPullRequest(in: repo, startingWith: ["old code/gone.go": "package gone\n"], changing: [
+            "cmd/my tool/main.go": "package main\n",
+            "old code/gone.go": nil,
+        ])
+        let tab = try await app.open(pullRequest)
+        let head = try #require(pullRequest.headRefOid), base = try #require(pullRequest.baseRefOid)
+
+        let main = try #require(tab.file("cmd/my tool/main.go").flatMap(tab.fileOnGitHub))
+        #expect(main.absoluteString == "https://github.com/\(pullRequest.repository)/blob/\(head)/cmd/my%20tool/main.go")
+        let gone = try #require(tab.file("old code/gone.go").flatMap(tab.fileOnGitHub))
+        #expect(gone.absoluteString == "https://github.com/\(pullRequest.repository)/blob/\(base)/old%20code/gone.go")
+    }
+
     @Test func aFailedRenderingSaysWhyAndCanBeTriedAgain() async throws {
         let app = try await MarkdownApp()
         let repo = try await FakeRepository()

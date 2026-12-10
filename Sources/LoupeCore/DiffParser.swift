@@ -101,9 +101,9 @@ private struct FileBuilder {
         } else if let value = line.dropPrefix("copy to ") {
             path = String(value)
         } else if let value = line.dropPrefix("--- ") {
-            if let old = value.dropPrefix("a/") { oldPath = oldPath ?? String(old) }
+            if let old = value.dropPrefix("a/") { oldPath = oldPath ?? String(old.droppingNameEnd) }
         } else if let value = line.dropPrefix("+++ ") {
-            if let new = value.dropPrefix("b/") { path = String(new) }
+            if let new = value.dropPrefix("b/") { path = String(new.droppingNameEnd) }
         } else if line.hasPrefix("Binary files ") || line == "GIT binary patch" {
             isBinary = true
         }
@@ -156,5 +156,10 @@ private func parseHunkRanges(_ line: Substring) -> (old: Int, new: Int) {
 private extension Substring {
     func dropPrefix(_ prefix: String) -> Substring? {
         hasPrefix(prefix) ? dropFirst(prefix.count) : nil
+    }
+
+    /// The name on a `---` or `+++` line without the tab git ends it with when it has a space.
+    var droppingNameEnd: Substring {
+        last == "\t" ? dropLast() : self
     }
 }

@@ -33,6 +33,8 @@ struct DiffView: View {
     var commented: Set<DiffAnchor> = []
     /// Whether whitespace changes are hidden, offered in a PR's file header.
     var whitespace: WhitespaceToggle?
+    /// github.com's page for the whole file, offered in a PR's file header.
+    var onGitHub: URL?
     /// The ends of moved symbols in the file, each noting where its other end is.
     var moves: [MoveMark] = []
     /// Goes to a moved symbol's other end, when its note is clicked.
@@ -47,7 +49,7 @@ struct DiffView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            FileHeader(file: file, isUnseparated: isUnseparated, review: review, markdown: markdown, packageLock: packageLock, image: image, onCollapse: onCollapse, whitespace: whitespace)
+            FileHeader(file: file, isUnseparated: isUnseparated, review: review, markdown: markdown, packageLock: packageLock, image: image, onCollapse: onCollapse, whitespace: whitespace, onGitHub: onGitHub)
             Divider()
             if file.isWhitespaceOnly {
                 // As github.com says of a file whose changes hiding whitespace leaves none of.
@@ -106,6 +108,7 @@ private struct FileHeader: View {
     let image: ImagePreview?
     let onCollapse: (() -> Void)?
     let whitespace: WhitespaceToggle?
+    let onGitHub: URL?
 
     var body: some View {
         HStack(spacing: 10) {
@@ -133,6 +136,12 @@ private struct FileHeader: View {
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                     .help("Hide the revealed lines")
+            }
+            if let onGitHub {
+                Button("View File on GitHub", systemImage: "safari") { openInBrowser(onGitHub) }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .help("Open the whole file on github.com, as it is in these changes")
             }
             if let whitespace {
                 Toggle("Hide whitespace and formatting", systemImage: "paragraphsign", isOn: Binding(get: { whitespace.hides }, set: { hides in
