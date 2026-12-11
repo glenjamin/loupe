@@ -299,7 +299,7 @@ private struct ThreadCard: View {
             } else if thread.viewerCanReply {
                 Button("Reply…") { tab.startReply(to: thread) }
                     .controlSize(.small)
-                    .help("Reply to this conversation; it posts at once, not as part of a review")
+                    .help(tab.repliesJoinReview ? "Reply to this conversation in your pending review" : "Reply to this conversation; it posts at once, not as part of a review")
             }
         }
         .commentFont(.callout)
@@ -342,7 +342,7 @@ struct UnshownThreadNote: View {
             }
             if let thread, thread.viewerCanReply, !thread.isPending {
                 Button("Reply…") { tab.replyInConversation(to: thread) }
-                    .help("Reply to this conversation here; it posts at once, not as part of a review")
+                    .help(tab.repliesJoinReview ? "Reply to this conversation here, in your pending review" : "Reply to this conversation here; it posts at once, not as part of a review")
             }
             Button("Dismiss", systemImage: "xmark") { tab.threadActivity.dismissUnshown() }
                 .labelStyle(.iconOnly)
@@ -546,13 +546,21 @@ private struct ReplyComposer: View {
     var body: some View {
         CommentComposer(
             tab: tab,
-            draft: draft, caption: "Markdown. Posts at once, not as part of a review.",
-            actions: [ComposerAction(label: "Reply", help: "Reply at once, not as part of a review") { Task { await tab.sendReply(to: thread) } }],
+            draft: draft, caption: tab.repliesJoinReview ? "Markdown. ⌘↩ adds to your review." : "Markdown. Posts at once, not as part of a review.",
+            actions: [action],
             cancel: { tab.cancelReply(to: thread) },
             escape: escape,
             takesFocus: takesFocus,
             suggestedLines: tab.suggestedLines(for: thread)
         )
+    }
+
+    /// Into the pending review while there is one, as GitHub refuses a reply posted at once then.
+    private var action: ComposerAction {
+        let (label, help) = tab.repliesJoinReview
+            ? ("Add review comment", "Add this reply to your pending review; no one else sees it until the review is submitted")
+            : ("Reply", "Reply at once, not as part of a review")
+        return ComposerAction(label: label, help: help) { Task { await tab.sendReply(to: thread) } }
     }
 }
 

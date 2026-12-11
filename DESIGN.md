@@ -742,6 +742,10 @@ A moved body's lines are matched one for one, so a call wrapped differently at e
 
 GitHub moves a PR off its base only when that branch is deleted after its own PR merges; until then, or with auto-delete off, merging it merges into the merged branch, and Loupe's "Merge #N first" block lifted at once. Now while a PR's base is the head of a PR known to have merged, the merge is blocked and the box offers to retarget onto where that PR merged, staying blocked until GitHub has worked out whether it merges there, so checks run against the new base first; retargeting and merging in one click was turned down as it would merge before those checks. Only merged PRs Loupe has stored count.
 
+### A reply while a review is pending joins the review
+
+While the viewer has a review pending, a reply goes into it through GraphQL's `addPullRequestReviewThreadReply`, as on github.com, and is submitted with the review; otherwise it still posts at once through REST. GitHub refuses a comment posted at once while a review is pending, and holding a reply back from a review the viewer is in the middle of would surprise them. The composer's button becomes "Add review comment" to say so. Replies to the viewer's own pending comments still aren't offered.
+
 ## Not yet decided
 
 Nothing is pending.

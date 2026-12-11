@@ -377,13 +377,16 @@ public func startComment(at anchor: DiffAnchor, from start: DiffAnchor? = nil) {
         if threadActivity.replyingInConversation == thread.id { threadActivity.closeConversationReply() }
     }
 
-    /// Posts the thread's reply at once. It shows in the thread straight away, marked as sending
+    /// Posts the thread's reply at once, or while the viewer has a review pending adds it to the
+    /// review, as github.com does. It shows in the thread straight away, marked as sending
     /// until GitHub answers with its copy; then the threads are fetched again in case of
     /// anything else new. A refusal takes it away and opens the draft again with the reason,
     /// over the conversation too if that's where it was written.
     public func sendReply(to thread: ReviewThread) async {
         guard let draft = threadActivity.replies[thread.id], draft.canSend else { return }
-        guard let first = thread.comments.first?.databaseId else {
+        let isIntoReview = repliesJoinReview
+        let first = thread.comments.first?.databaseId
+        guard isIntoReview || first != nil else {
             threadActivity.errors[thread.id] = "Couldn't reply: GitHub hasn't said which comment started this thread. Reload and try again."
             return
         }
@@ -391,24 +394,39 @@ public func startComment(at anchor: DiffAnchor, from start: DiffAnchor? = nil) {
         let pullRequest = pullRequest
         let text = draft.text
         let wasInConversation = threadActivity.replyingInConversation == thread.id
-        let sending = sendingComment(text, isPending: false)
+        let sending = sendingComment(text, isPending: isIntoReview)
         threadActivity.replies[thread.id] = nil
         if wasInConversation { threadActivity.closeConversationReply() }
-        let change = make(.comment(sending, thread: thread, startsThread: false, reviewId: nil))
+        let change = make(.comment(sending, thread: thread, startsThread: false, reviewId: isIntoReview ? pendingReview?.id : nil))
         await storeOwnChanges()
         let posted: ThreadComment
+        var reviewId: String?
         do {
-            posted = try await client.replyToThread(startedBy: first, body: text, inPullRequest: pullRequest.number, of: pullRequest.repository)
+            if isIntoReview {
+                reviewId = try await reviewBeingWritten()
+                guard let reviewId else { throw GitHubError.graphQL(["Your pending review has gone; reload and try again"]) }
+                posted = try await client.addReply(text, toThread: thread.id, inReview: reviewId)
+            } else {
+                guard let first else { throw GitHubError.graphQL(["GitHub hasn't said which comment started this thread"]) }
+                posted = try await client.replyToThread(startedBy: first, body: text, inPullRequest: pullRequest.number, of: pullRequest.repository)
+            }
         } catch {
             undo(change)
             reopen(draft, replyingTo: thread.id, inConversation: wasInConversation)
-            threadActivity.errors[thread.id] = "Couldn't reply: \(error.localizedDescription)"
+            threadActivity.errors[thread.id] = "Couldn't \(isIntoReview ? "add the reply to your review" : "reply"): \(error.localizedDescription)"
             await storeOwnChanges()
+            if isIntoReview { await refreshThreads { $0.id == thread.id || $0.isPending } }
             return
         }
-        confirm(change, comment: sending.id, as: posted, threadId: nil, reviewId: nil)
+        confirm(change, comment: sending.id, as: posted, threadId: nil, reviewId: reviewId)
         await storeOwnChanges()
         await refreshThreads { $0.id == thread.id }
+    }
+
+    /// Whether a reply goes into the viewer's pending review, as GitHub refuses one posted at
+    /// once while they have a review pending.
+    public var repliesJoinReview: Bool {
+        pendingReview != nil || reviewStart != nil
     }
 
     /// Resolves the thread, or unresolves it. The change shows at once, and is put back if

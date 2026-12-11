@@ -86,6 +86,16 @@ extension GitHubClient {
         return PostedThread(id: thread.id, comment: comment.comment)
     }
 
+    /// Adds a reply to the thread with node id `threadId` to the viewer's pending review with
+    /// `reviewId`, as github.com does while a review is pending.
+    @discardableResult
+    public func addReply(_ body: String, toThread threadId: String, inReview reviewId: String) async throws -> ThreadComment {
+        let input = AddReplyInput(pullRequestReviewThreadId: threadId, pullRequestReviewId: reviewId, body: body)
+        let response: AddReplyResponse = try await query(Self.addReplyMutation, variables: Input(input: input))
+        guard let comment = response.addPullRequestReviewThreadReply?.comment else { throw GitHubError.graphQL(["GitHub didn't return the reply"]) }
+        return comment.comment
+    }
+
     /// Adds a comment on a line of one commit to the viewer's pending review with `reviewId`, as
     /// github.com does from a PR's commit view. GraphQL's only mutation that takes a commit,
     /// which GitHub has marked for removal; it places the comment by `position`, as
@@ -139,6 +149,12 @@ extension GitHubClient {
     static let addThreadMutation = """
         mutation($input: AddPullRequestReviewThreadInput!) {
           addPullRequestReviewThread(input: $input) { thread { id comments(first: 1) { nodes { ...PostedComment } } } }
+        }
+        """ + postedCommentFragment
+
+    static let addReplyMutation = """
+        mutation($input: AddPullRequestReviewThreadReplyInput!) {
+          addPullRequestReviewThreadReply(input: $input) { comment { ...PostedComment } }
         }
         """ + postedCommentFragment
 
@@ -233,6 +249,12 @@ private struct AddCommentInput: Encodable, Sendable {
     let body: String
 }
 
+private struct AddReplyInput: Encodable, Sendable {
+    let pullRequestReviewThreadId: String
+    let pullRequestReviewId: String
+    let body: String
+}
+
 private struct SubmitReviewInput: Encodable, Sendable {
     let pullRequestReviewId: String
     let event: String
@@ -270,6 +292,14 @@ private struct AddThreadResponse: Decodable {
 
 private struct AddCommentResponse: Decodable {
     let addPullRequestReviewComment: Payload?
+
+    struct Payload: Decodable {
+        let comment: CommentNode?
+    }
+}
+
+private struct AddReplyResponse: Decodable {
+    let addPullRequestReviewThreadReply: Payload?
 
     struct Payload: Decodable {
         let comment: CommentNode?

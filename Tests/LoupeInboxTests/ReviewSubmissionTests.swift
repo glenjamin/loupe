@@ -78,6 +78,46 @@ struct ReviewSubmissionTests {
         #expect(tab.reviewDraft.body.isEmpty, "ready for the next review")
     }
 
+    @Test func aReplyWhileAReviewIsPendingJoinsItAndIsSubmittedWithIt() async throws {
+        let (app, tab, threadId) = try await ThreadsApp.withThread()
+        try await comment("Nit: rename", at: DiffAnchor(path: "app.go", side: .right, line: 11), on: tab)
+        let reviewId = try #require(tab.pendingReview?.id)
+        #expect(tab.repliesJoinReview)
+
+        tab.startReply(to: try #require(tab.thread(threadId)))
+        try #require(tab.threadActivity.replies[threadId]).text = "Agreed, see my other note"
+        await tab.sendReply(to: try #require(tab.thread(threadId)))
+
+        #expect(await app.conversations.repliesReceived.isEmpty, "nothing posted at once")
+        #expect(await app.conversations.reviewMutationsReceived.last == .addReply(reviewId: reviewId, threadId: threadId, body: "Agreed, see my other note"))
+        #expect(tab.threadActivity.replies[threadId] == nil, "closed once added")
+        #expect(tab.pendingReview?.commentCount == 2)
+        let replied = try #require(tab.thread(threadId))
+        #expect(replied.comments.map(\.isPending) == [false, true], "only the reply is pending")
+        #expect(replied.comments.last?.isSending == false)
+
+        tab.reviewDraft.body = "A couple of things"
+        await tab.submitReview(as: .comment)
+        #expect(tab.thread(threadId)?.comments.contains(where: \.isPending) == false, "submitted with the review")
+        #expect(!tab.repliesJoinReview, "the next posts at once")
+    }
+
+    @Test func aReplyRefusedOnItsWayIntoTheReviewKeepsTheDraftAndSaysWhy() async throws {
+        let (app, tab, threadId) = try await ThreadsApp.withThread()
+        try await comment("Nit: rename", at: DiffAnchor(path: "app.go", side: .right, line: 11), on: tab)
+        await app.conversations.refuseThreadChanges()
+        tab.startReply(to: try #require(tab.thread(threadId)))
+        let draft = try #require(tab.threadActivity.replies[threadId])
+        draft.text = "Agreed"
+
+        await tab.sendReply(to: try #require(tab.thread(threadId)))
+
+        #expect(tab.threadActivity.replies[threadId] === draft, "still open")
+        #expect(tab.threadActivity.errors[threadId]?.contains("Resource not accessible") == true)
+        #expect(tab.thread(threadId)?.comments.count == 1, "the reply is taken away")
+        #expect(tab.pendingReview?.commentCount == 1)
+    }
+
     @Test func submittingWithNoPendingReviewSendsOneReviewWithTheEvent() async throws {
         let (app, tab, _) = try await ThreadsApp.withThread()
         await app.conversations.decideReviews(on: app.github)

@@ -54,6 +54,7 @@ actor FakeConversations {
         case addReview(pullRequestId: String, commitId: String?, body: String?, event: String?, threads: [ThreadInput])
         case addThread(reviewId: String, ThreadInput)
         case addCommitComment(reviewId: String, commitId: String, path: String, position: Int, body: String)
+        case addReply(reviewId: String, threadId: String, body: String)
         case submit(reviewId: String, event: String, body: String?)
         case delete(reviewId: String)
         case deleteComment(id: String)
@@ -507,6 +508,10 @@ actor FakeConversations {
             await pass(.addToReview)
             return try await addCommitComment(variables, url)
         }
+        if query.contains("addPullRequestReviewThreadReply(") {
+            await pass(.addToReview)
+            return try addReviewReply(variables, url)
+        }
         if query.contains("addPullRequestReviewThread(") {
             await pass(.addToReview)
             return try addReviewThread(variables, url)
@@ -908,6 +913,25 @@ actor FakeConversations {
         posted["comments"] = ["nodes": comments]
         payload["thread"] = posted
         return (try JSONSerialization.data(withJSONObject: ["data": ["addPullRequestReviewThread": payload]]), fakeResponse(url, status: 200))
+    }
+
+    /// A reply to a thread into the viewer's pending review, pending until it's submitted.
+    private func addReviewReply(_ variables: [String: Any], _ url: URL) throws -> (Data, HTTPURLResponse) {
+        let input = try require(variables["input"] as? [String: Any])
+        let reviewId = try require(input["pullRequestReviewId"] as? String)
+        let threadId = try require(input["pullRequestReviewThreadId"] as? String)
+        let body = try require(input["body"] as? String)
+        reviewMutationsReceived.append(.addReply(reviewId: reviewId, threadId: threadId, body: body))
+        if let refusal = try refusalOfReviewChanges("addPullRequestReviewThreadReply", url) { return refusal }
+        guard let id = pullRequest(withPendingReview: reviewId) else { return try refusal(unresolved: reviewId, mutation: "addPullRequestReviewThreadReply", url) }
+        var threads = threads(of: id)
+        guard let index = threads.firstIndex(where: { $0["id"] as? String == threadId }) else {
+            return try refusal(unresolved: threadId, mutation: "addPullRequestReviewThreadReply", url)
+        }
+        let comment = threadComment(body, by: FakeGitHub.viewer, pending: true)
+        threads[index]["comments"] = ["nodes": comments(of: threads[index]) + [comment]]
+        setThreads(threads, of: id)
+        return (try JSONSerialization.data(withJSONObject: ["data": ["addPullRequestReviewThreadReply": ["comment": comment]]]), fakeResponse(url, status: 200))
     }
 
     /// A comment on a commit into the viewer's pending review, placed as GitHub places it: on the

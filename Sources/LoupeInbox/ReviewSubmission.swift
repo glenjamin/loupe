@@ -280,7 +280,7 @@ extension PullRequestTab {
     }
 }
 
-private extension PullRequestTab {
+extension PullRequestTab {
     /// Adds the thread to the viewer's pending review, or starts one with it, waiting for one
     /// already being started rather than starting another. Returns the comment, its thread's id
     /// where GitHub gave it, and the review's id.

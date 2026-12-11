@@ -21,6 +21,13 @@ mutation($input: AddPullRequestReviewThreadInput!) {
   addPullRequestReviewThread(input: $input) { thread { id comments(first: 1) { nodes { ...PostedComment } } } }
 }
 
+# A reply to a thread, into the pending review, as github.com adds one while a review is
+# pending. Input and payload (`comment`) introspected 2026-12-11.
+# variables: {"input": {"pullRequestReviewThreadId": "PRRT_…", "pullRequestReviewId": "PRR_…", "body": "…"}}
+mutation($input: AddPullRequestReviewThreadReplyInput!) {
+  addPullRequestReviewThreadReply(input: $input) { comment { ...PostedComment } }
+}
+
 # Submits the pending review. `event` is required: COMMENT, APPROVE or REQUEST_CHANGES
 # (DISMISS also exists); `body` replaces the review's summary.
 # variables: {"input": {"pullRequestReviewId": "PRR_…", "event": "APPROVE", "body": "…"}}
