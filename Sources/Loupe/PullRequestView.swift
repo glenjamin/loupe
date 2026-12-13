@@ -1048,6 +1048,7 @@ struct HoverHelp: HoverPopoverContent {
         case .lastReview: "Only rebased since you last reviewed it, at \(oid)"
         case .lastOpened: "Only rebased since you last opened it, at \(oid)"
         case .forcePush: "Only rebased by this push"
+        case let .othersReview(logins): "Only rebased since \(reviewsOf(logins)), at \(oid)"
         }
         switch state {
         case .onlyRebased:
@@ -1655,13 +1656,19 @@ private func anchorTitle(_ anchor: ChangesAnchor) -> String {
     case .lastReview: "Since your last review"
     case .lastOpened: "Since you last opened it"
     case .forcePush: "Force-push \(anchor.oid.prefix(7)) → \(anchor.head?.prefix(7) ?? "head")"
+    case let .othersReview(logins): "Since \(reviewsOf(logins))"
     }
+}
+
+/// Others' reviews by name: "alice's review", "alice's and bob's reviews".
+private func reviewsOf(_ logins: [String]) -> String {
+    "\(logins.map { "\($0)'s" }.formatted(.list(type: .and))) \(logins.count == 1 ? "review" : "reviews")"
 }
 
 /// What happened when the earlier head was seen or replaced, before when it did.
 private func anchorVerb(_ kind: ChangesAnchor.Kind) -> String {
     switch kind {
-    case .lastReview: "reviewed"
+    case .lastReview, .othersReview: "reviewed"
     case .lastOpened: "opened"
     case .forcePush: "pushed"
     }

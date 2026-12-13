@@ -249,6 +249,7 @@ private struct TimelineItemRow: Codable, FetchableRecord, PersistableRecord {
         case let .review(state, bodyHTML, _):
             kind = "review"
             reviewState = state.rawValue
+            commitOid = item.reviewCommitOid
             self.bodyHTML = bodyHTML
         case let .commit(oid, headline):
             kind = "commit"
@@ -290,7 +291,7 @@ private struct TimelineItemRow: Codable, FetchableRecord, PersistableRecord {
         default: return nil
         }
         return TimelineItem(id: id, date: date, actor: participant(actorLogin, actorAvatarUrl), event: event, isSending: isSending, viewerCanUpdate: viewerCanUpdate, viewerCanDelete: viewerCanDelete, isSaving: isSaving, databaseId: databaseId,
-            body: body, updatedAt: updatedAt
+            body: body, updatedAt: updatedAt, reviewCommitOid: kind == "review" ? commitOid : nil
         )
     }
 }

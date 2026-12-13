@@ -182,10 +182,13 @@ public struct TimelineItem: Sendable, Equatable, Identifiable {
     public var body: String?
     /// When a comment was last edited, or made if never; nil as for `body`.
     public var updatedAt: Date?
+    /// The head a review was made against; nil for other events, and until GitHub has said.
+    public var reviewCommitOid: String?
 
     public init(
         id: String, date: Date, actor: Participant?, event: TimelineEvent, reactions: [ReactionGroup] = [], isSending: Bool = false, viewerCanUpdate: Bool = false,
-        viewerCanDelete: Bool = false, isSaving: Bool = false, databaseId: Int? = nil, body: String? = nil, updatedAt: Date? = nil
+        viewerCanDelete: Bool = false, isSaving: Bool = false, databaseId: Int? = nil, body: String? = nil, updatedAt: Date? = nil,
+        reviewCommitOid: String? = nil
     ) {
         self.id = id
         self.databaseId = databaseId
@@ -199,6 +202,7 @@ public struct TimelineItem: Sendable, Equatable, Identifiable {
         self.isSaving = isSaving
         self.body = body
         self.updatedAt = updatedAt
+        self.reviewCommitOid = reviewCommitOid
     }
 }
 

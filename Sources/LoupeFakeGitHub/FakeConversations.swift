@@ -390,10 +390,12 @@ actor FakeConversations {
         ((nodes[id]?["reviewThreads"] as? [String: Any])?["nodes"] as? [[String: Any]]) ?? []
     }
 
-    /// Submits a review of the PR by the user with `login`, which ends its timeline, becomes
-    /// their latest and answers any request of them, as on GitHub. The viewer's is also the PR's
-    /// `viewerLatestReview`, made against the PR's head `commit`.
-    func review(_ state: String, by login: String, on id: String, commit: String? = nil, bodyHTML: String = "") throws {
+    /// Submits a review of the PR by the user with `login`, made against `commit` or else the
+    /// PR's head, which ends its timeline, becomes their latest and answers any request of them,
+    /// as on GitHub. The viewer's is also the PR's `viewerLatestReview`.
+    func review(_ state: String, by login: String, on id: String, commit: String? = nil, bodyHTML: String = "") async throws {
+        var commit = commit
+        if commit == nil, let github { commit = try await github.head(of: id) }
         let user = try self.user(login)
         var node = try require(nodes[id])
         var reviews = ((node["latestReviews"] as? [String: Any])?["nodes"] as? [[String: Any]]) ?? []
@@ -416,6 +418,7 @@ actor FakeConversations {
             "createdAt": Date.now.formatted(.iso8601),
             "submittedAt": Date.now.formatted(.iso8601),
             "viewerCanUpdate": login == FakeGitHub.viewer,
+            "commit": commit.map { ["oid": $0] as Any } ?? NSNull(),
             "author": user,
             "comments": ["nodes": [] as [Any]],
             "reactionGroups": noReactions,
@@ -1049,7 +1052,7 @@ actor FakeConversations {
         let state = ["APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED"][event] ?? "COMMENTED"
         var head = commit
         if head == nil, let github { head = try await github.head(of: id) }
-        try review(state, by: FakeGitHub.viewer, on: id, commit: head)
+        try await review(state, by: FakeGitHub.viewer, on: id, commit: head)
         try await github?.review(id, state, commit: head)
         let index = timelines[id, default: []].count
         let submittedId = reviewId ?? "PRR_fake_timeline_\(index)"
@@ -1061,6 +1064,7 @@ actor FakeConversations {
             "createdAt": Date.now.formatted(.iso8601),
             "submittedAt": Date.now.formatted(.iso8601),
             "viewerCanUpdate": true,
+            "commit": head.map { ["oid": $0] as Any } ?? NSNull(),
             "author": ["login": FakeGitHub.viewer, "avatarUrl": "https://avatars.githubusercontent.com/u/151272?v=4"],
             "comments": ["nodes": []],
             "reactionGroups": noReactions,

@@ -746,6 +746,10 @@ GitHub moves a PR off its base only when that branch is deleted after its own PR
 
 While the viewer has a review pending, a reply goes into it through GraphQL's `addPullRequestReviewThreadReply`, as on github.com, and is submitted with the review; otherwise it still posts at once through REST. GitHub refuses a comment posted at once while a review is pending, and holding a reply back from a review the viewer is in the middle of would surprise them. The composer's button becomes "Add review comment" to say so. Replies to the viewer's own pending comments still aren't offered.
 
+### The commit picker also offers what's changed since each other reviewer's latest review
+
+Seeing what a colleague reviewed, and what came after, is as useful as seeing what's new since your own review. So the picker offers "Since alice's review" for each reviewer's latest submitted review but the viewer's and the author's, newest first, with reviews made against the same head in one row ("Since alice's and bob's reviews"), and none for a review made against the current head. The head comes from each review's `commit` in the timeline, not `latestReviews`: that one drops a reviewer once they're asked to review again, and it counts a bare reply in a thread as a review, whose `commit` can be an older head the thread was on. The timeline leaves bare replies out, and it's in order, which breaks ties in GitHub's whole-second times.
+
 ## Not yet decided
 
 Nothing is pending.

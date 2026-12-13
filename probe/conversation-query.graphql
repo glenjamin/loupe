@@ -12,7 +12,7 @@ query($id: ID!, $after: String) {
           __typename
           ... on IssueComment { id databaseId bodyHTML body createdAt updatedAt isMinimized viewerCanUpdate viewerCanDelete author { login avatarUrl } reactionGroups { content viewerHasReacted reactors { totalCount } } }
           ... on PullRequestReview {
-            id databaseId state bodyHTML createdAt submittedAt viewerCanUpdate author { login avatarUrl } reactionGroups { content viewerHasReacted reactors { totalCount } }
+            id databaseId state bodyHTML createdAt submittedAt viewerCanUpdate commit { oid } author { login avatarUrl } reactionGroups { content viewerHasReacted reactors { totalCount } }
             comments(first: 50) { nodes { id bodyHTML path line originalLine diffHunk outdated isMinimized replyTo { id } } }
           }
           ... on PullRequestCommit { id commit { oid messageHeadline committedDate author { name user { login avatarUrl } } } }

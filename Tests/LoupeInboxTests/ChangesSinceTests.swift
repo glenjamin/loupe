@@ -47,6 +47,35 @@ struct ChangesSinceTests {
         #expect(tab.shownChoice == .all, "reloading goes back to the whole PR's changes")
     }
 
+    @Test func theChangesSinceEachOtherReviewersLatestReviewCanBePickedWithThoseOnOneHeadTogether() async throws {
+        let app = try await SinceApp()
+        var (pullRequest, first) = try await app.pushPullRequest()
+        try await app.github.edit(pullRequest.id) { $0.author = .init(login: "eharcourt") }
+        await app.tabs.lists.refresh()
+        pullRequest = try #require(app.tabs.lists.pullRequest(id: pullRequest.id))
+        try await app.conversations.review("COMMENTED", by: "jules-hollis", on: pullRequest.id, commit: first)
+        try await app.conversations.review("APPROVED", by: "kit-vance", on: pullRequest.id, commit: first)
+        try await app.conversations.review("COMMENTED", by: "eharcourt", on: pullRequest.id, commit: first)
+        try await app.conversations.review("COMMENTED", by: FakeGitHub.viewer, on: pullRequest.id, commit: first)
+        let second = try await app.pushCommit(["README": "An app that says hi.\n"], to: pullRequest)
+        try await app.conversations.review("CHANGES_REQUESTED", by: "tam-fairweather", on: pullRequest.id, commit: first)
+        try await app.conversations.review("APPROVED", by: "tam-fairweather", on: pullRequest.id, commit: second)
+        let tab = try await app.open(pullRequest)
+
+        let others = tab.anchors.filter { if case .othersReview = $0.kind { true } else { false } }
+        let anchor = try #require(others.first)
+        #expect(others.count == 1, "a review at the head has nothing since, and only each reviewer's latest counts")
+        #expect(anchor.kind == .othersReview(by: ["kit-vance", "jules-hollis"]), "newest first, and neither the author's nor the viewer's")
+        #expect(anchor.oid == first)
+        await tab.prepareAnchors()
+        #expect(tab.anchorState(of: anchor) == .ready)
+        await tab.show(.since(anchor))
+        #expect(tab.shown?.files.map(\.path) == ["README"])
+
+        let stored = try #require(try app.store.conversation(of: pullRequest.id))
+        #expect(stored.items.compactMap(\.reviewCommitOid).contains(first), "each review's head is kept with the conversation")
+    }
+
     @Test func theChangesSinceThePullRequestWasLastOpenedStayPutWhileItsTabIsOpenAndMoveOnNextTime() async throws {
         let app = try await SinceApp()
         let (pullRequest, first) = try await app.pushPullRequest()

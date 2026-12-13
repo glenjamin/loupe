@@ -725,14 +725,36 @@ public final class PullRequestTab: Identifiable {
     }
 
     /// The earlier heads of the PR whose changes since can be picked: the one the viewer's
-    /// latest submitted review was made against, then the one shown when the PR was last opened
-    /// before this tab, each only once known and if the head has moved on from it; then each
-    /// force-push the viewer asked to see from the conversation.
+    /// latest submitted review was made against, the one shown when the PR was last opened
+    /// before this tab, then those of others' latest reviews, each only once known and if the
+    /// head has moved on from it; then each force-push the viewer asked to see from the
+    /// conversation.
     public var anchors: [ChangesAnchor] {
         guard case let .ready(review) = phase else { return [] }
         let lastReview = conversation?.viewerReview.map { ChangesAnchor(kind: .lastReview, oid: $0.commitOid, at: $0.submittedAt) }
         let lastOpened = lastOpened.map { ChangesAnchor(kind: .lastOpened, oid: $0.headRefOid, at: $0.seenAt) }
-        return [lastReview, lastOpened].compactMap { $0 }.filter { $0.oid != review.headOid } + forcePushes
+        return ([lastReview, lastOpened].compactMap { $0 } + othersReviews).filter { $0.oid != review.headOid } + forcePushes
+    }
+
+    /// Each reviewer's latest submitted review but the viewer's, newest first, with those on one
+    /// head together. The author's are only remarks on their own PR, and bare replies to threads
+    /// aren't in the timeline to count.
+    private var othersReviews: [ChangesAnchor] {
+        let skipped = Set([viewerLogin, pullRequest.author].compactMap { $0?.lowercased() })
+        // The timeline is in order, which a tie in GitHub's whole-second times would lose.
+        var latest: [String: (position: Int, login: String, oid: String, at: Date)] = [:]
+        for (position, item) in (conversation?.items ?? []).enumerated() {
+            guard case let .review(state, _, _) = item.event, state != .pending, let oid = item.reviewCommitOid,
+                  let login = item.actor?.login, !skipped.contains(login.lowercased())
+            else { continue }
+            latest[login.lowercased()] = (position, login, oid, item.date)
+        }
+        let byHead = Dictionary(grouping: latest.values, by: \.oid).values.map { reviews in
+            reviews.sorted { $0.position > $1.position }
+        }
+        return byHead.sorted { $0[0].position > $1[0].position }.map { reviews in
+            ChangesAnchor(kind: .othersReview(by: reviews.map(\.login)), oid: reviews[0].oid, at: reviews[0].at)
+        }
     }
 
     /// Whether the changes since `anchor` can be shown, once it's been looked at.
@@ -1870,11 +1892,14 @@ public struct ChangesAnchor: Hashable, Sendable {
         case lastOpened
         /// The head a force-push replaced, up to the head it pushed.
         case forcePush
+        /// The head others' latest reviews were made against, with their logins.
+        case othersReview(by: [String])
     }
 
     public let kind: Kind
     public let oid: String
-    /// When the viewer reviewed or opened it, or it was force-pushed away, if known.
+    /// When the viewer or others reviewed it or the viewer opened it, or it was force-pushed
+    /// away, if known.
     public let at: Date?
     /// The head the changes are shown up to, or nil for the PR's.
     public let head: String?

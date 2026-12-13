@@ -137,7 +137,7 @@ extension GitHubClient {
             __typename
             ... on IssueComment { id databaseId bodyHTML body createdAt updatedAt isMinimized viewerCanUpdate viewerCanDelete author { login avatarUrl } \(reactionGroupsField) }
             ... on PullRequestReview {
-              id databaseId state bodyHTML createdAt submittedAt viewerCanUpdate author { login avatarUrl } \(reactionGroupsField)
+              id databaseId state bodyHTML createdAt submittedAt viewerCanUpdate commit { oid } author { login avatarUrl } \(reactionGroupsField)
               comments(first: 50) { nodes { id bodyHTML path line originalLine diffHunk outdated isMinimized replyTo { id } } }
             }
             ... on PullRequestCommit { id commit { oid messageHeadline committedDate author { name user { login avatarUrl } } } }
@@ -462,7 +462,7 @@ private struct TimelineNode: Decodable {
             }
             return TimelineItem(
                 id: id, date: date, actor: author?.participant, event: .review(state: state ?? .unknown, bodyHTML: bodyHTML ?? "", comments: comments),
-                reactions: reactionGroups.shown, viewerCanUpdate: viewerCanUpdate ?? false, databaseId: databaseId
+                reactions: reactionGroups.shown, viewerCanUpdate: viewerCanUpdate ?? false, databaseId: databaseId, reviewCommitOid: commit?.oid
             )
         case "PullRequestCommit":
             guard let commit, let date = commit.committedDate else { return nil }
