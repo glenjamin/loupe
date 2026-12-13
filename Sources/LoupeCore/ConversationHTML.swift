@@ -5,9 +5,10 @@ import LoupeModel
 /// `{{content}}` in it. GitHub's `bodyHTML` fragments go in verbatim, as GitHub has already rendered and
 /// sanitised them; every other string is escaped.
 public enum ConversationHTML {
-    /// The page for `conversation`. Waiting for one, or failing to get one, is shown natively.
-    public static func page(_ conversation: Conversation, template: String, stylesheet: String, now: Date = .now) -> String {
-        fill(template, layout: "timeline", content: render(conversation, now: now), stylesheet: stylesheet)
+    /// The page for `conversation`, whose commits but `head` offer the changes since them.
+    /// Waiting for one, or failing to get one, is shown natively.
+    public static func page(_ conversation: Conversation, head: String? = nil, template: String, stylesheet: String, now: Date = .now) -> String {
+        fill(template, layout: "timeline", content: render(conversation, head: head, now: now), stylesheet: stylesheet)
     }
 
     /// The template with its placeholders filled, `layout` being the class of its `main`.
@@ -19,7 +20,7 @@ public enum ConversationHTML {
             .replacingOccurrences(of: "{{stylesheet}}", with: stylesheet)
     }
 
-    private static func render(_ conversation: Conversation, now: Date) -> String {
+    private static func render(_ conversation: Conversation, head: String?, now: Date) -> String {
         let threads = Dictionary(conversation.threads.flatMap { thread in thread.comments.map { ($0.id, thread) } }, uniquingKeysWith: { first, _ in first })
         var html = card(
             author: conversation.author,
@@ -32,7 +33,7 @@ public enum ConversationHTML {
         var commits: [TimelineItem] = []
         func flushCommits() {
             guard !commits.isEmpty else { return }
-            html += commitList(commits, now: now)
+            html += commitList(commits, head: head, now: now)
             commits = []
         }
         for item in conversation.items {
@@ -41,7 +42,7 @@ public enum ConversationHTML {
                 continue
             }
             flushCommits()
-            html += render(item, threads: threads, now: now)
+            html += render(item, threads: threads, head: head, now: now)
         }
         flushCommits()
         html += checks(conversation.checks)
@@ -49,7 +50,7 @@ public enum ConversationHTML {
         return html
     }
 
-    private static func render(_ item: TimelineItem, threads: [String: ReviewThread], now: Date) -> String {
+    private static func render(_ item: TimelineItem, threads: [String: ReviewThread], head: String?, now: Date) -> String {
         switch item.event {
         case let .comment(bodyHTML, isMinimized):
             // One on its way to GitHub can't be reacted to until GitHub has it.
@@ -70,16 +71,21 @@ public enum ConversationHTML {
             let body = (bodyHTML.isEmpty ? "" : bodyHTML + summaryReactions) + started.map { thread(for: $0, in: threads[$0.id], reviewer: item.actor, date: item.date, now: now) }.joined()
             // Only a submitted summary is edited here; a pending one is written in "Finish your review".
             let edit = item.viewerCanUpdate && !bodyHTML.isEmpty && state != .pending && !item.isSending && !item.isSaving ? editLink(item.id) : ""
+            let commit = state == .pending ? nil : item.reviewCommitOid
+            let aside = commit.map { #" <span class="review-commit">on \#(sha($0))</span>"# } ?? ""
+            let menu = changesMenu(for: item.id, since: commit.map { [$0] } ?? [], head: head, class: "header-menu")
             return card(
-                author: item.actor, action: reviewAction(state), date: item.date, now: now, isSending: item.isSending, isSaving: item.isSaving, edit: edit,
-                badge: reviewBadge(state), body: body, kind: "review", commentId: item.id
+                author: item.actor, action: reviewAction(state), date: item.date, now: now, isSending: item.isSending, isSaving: item.isSaving, edit: menu + edit,
+                badge: reviewBadge(state), aside: aside, body: body, kind: "review", commentId: item.id
             )
         case .commit:
             return ""
         case let .forcePushed(before, after):
             // Its changes are shown in the app, which needs both heads to find them.
             let show = before.flatMap { before in after.flatMap { ChangesLink(forcePushFrom: before, to: $0) } }
-            let action = show.map { #"<a class="event-action" href="\#(escape($0.url.absoluteString))">Show changes</a>"# } ?? ""
+            let showLink = show.map { #"<a href="\#(escape($0.url.absoluteString))">Show changes</a>"# } ?? ""
+            let menu = changesMenu(for: item.id, since: [before, after].compactMap { $0 }, head: head)
+            let action = showLink.isEmpty && menu.isEmpty ? "" : #"<span class="event-action">\#(showLink)\#(menu)</span>"#
             return event(item, now: now, icon: "↻", text: "force-pushed the branch from \(sha(before)) to \(sha(after))", action: action)
         case let .merged(commit, into):
             return event(item, now: now, icon: "⇥", text: "merged \(sha(commit)) into <code>\(escape(into))</code>", kind: "merged")
@@ -98,12 +104,12 @@ public enum ConversationHTML {
     /// A comment's or review's card; one with `commentId` is found by it when a link lands on it.
     private static func card(
         author: Participant?, action: String, date: Date, now: Date, isSending: Bool = false, isSaving: Bool = false, edit: String = "", badge: String = "",
-        body: String, kind: String = "comment", reactions: String = "", commentId: String? = nil
+        aside: String = "", body: String, kind: String = "comment", reactions: String = "", commentId: String? = nil
     ) -> String {
         let id = commentId.map { #" data-comment-id="\#(escape($0))""# } ?? ""
         return """
         <article class="item \(kind)">\(avatar(author, size: 40))<div class="card"\(id)>\
-        <header>\(edit)\(login(author)) \(escape(action))\(badge) \(isSending ? sending : isSaving ? saving : time(date, now: now))</header>\
+        <header>\(edit)\(login(author)) \(escape(action))\(badge) \(isSending ? sending : isSaving ? saving : time(date, now: now))\(aside)</header>\
         \(body.isEmpty ? "" : #"<div class="body">\#(body)</div>"#)\(reactions)</div></article>
 
         """
@@ -271,10 +277,10 @@ public enum ConversationHTML {
         return html
     }
 
-    private static func commitList(_ commits: [TimelineItem], now: Date) -> String {
+    private static func commitList(_ commits: [TimelineItem], head: String?, now: Date) -> String {
         let rows = commits.map { item -> String in
             guard case let .commit(oid, headline) = item.event else { return "" }
-            return #"<li>\#(avatar(item.actor, size: 20))<span class="headline">\#(escape(headline))</span><code class="sha">\#(escape(String(oid.prefix(7))))</code>\#(time(item.date, now: now))</li>"#
+            return #"<li>\#(avatar(item.actor, size: 20))<span class="headline">\#(escape(headline))</span><code class="sha">\#(escape(String(oid.prefix(7))))</code>\#(time(item.date, now: now))\#(changesMenu(for: item.id, since: [oid], head: head))</li>"#
         }.joined()
         return #"<section class="item commits"><span class="icon">⎇</span><ul>\#(rows)</ul></section>"# + "\n"
     }
@@ -374,6 +380,13 @@ public enum ConversationHTML {
         oid.map { "<code>\(escape(String($0.prefix(7))))</code>" } ?? "an earlier commit"
     }
 
+    /// The ⋯ that offers the changes since each of `commits` but the head, which has none since;
+    /// nothing when none is left. The app shows its menu by the element it names.
+    private static func changesMenu(for id: String, since commits: [String], head: String?, class kind: String = "") -> String {
+        guard let link = ChangesMenuLink(item: id, since: commits.filter { $0 != head }) else { return "" }
+        return #"<a class="changes-menu \#(kind)" href="\#(escape(link.url.absoluteString))" data-changes-menu="\#(escape(id))" title="Show the changes since a commit">⋯</a>"#
+    }
+
     /// The URL escaped for an attribute, if it's https; anything else could be script.
     private static func safeURL(_ url: String?) -> String? {
         guard let url, url.lowercased().hasPrefix("https://") else { return nil }
@@ -398,13 +411,14 @@ public enum ConversationHTML {
     }
 }
 
-/// A force-push's "Show changes" in the conversation page, which shows the files with what the
-/// push changed picked. Caught by its web view as `ThreadLink`s are.
+/// A link in the conversation page to changes the app shows with the files: a force-push's
+/// "Show changes", or a commit's oid for the changes since it. Caught by its web view as
+/// `ThreadLink`s are.
 public struct ChangesLink: Sendable, Equatable {
-    /// The head the push replaced.
+    /// The head the push replaced, or the commit the changes are since.
     public let before: String
-    /// The head it pushed.
-    public let after: String
+    /// The head the push made, or nil for the changes since `before` up to the PR's head.
+    public let after: String?
 
     /// Nil unless both are commit oids, the only thing the link carries.
     public init?(forcePushFrom before: String, to after: String) {
@@ -413,17 +427,28 @@ public struct ChangesLink: Sendable, Equatable {
         self.after = after
     }
 
-    /// The link a page names, if it's one of these.
-    public init?(url: URL) {
-        let oids = url.path(percentEncoded: false).split(separator: "/")
-        guard url.scheme == Self.scheme, url.host() == "force-push", oids.count == 2 else { return nil }
-        self.init(forcePushFrom: String(oids[0]), to: String(oids[1]))
+    /// Nil unless it's a commit oid.
+    public init?(since commit: String) {
+        guard Self.isOid(commit) else { return nil }
+        before = commit
+        after = nil
     }
 
-    /// `loupe-changes://force-push/<before>/<after>`.
+    /// The link a page names, if it's one of these.
+    public init?(url: URL) {
+        let oids = url.path(percentEncoded: false).split(separator: "/").map(String.init)
+        guard url.scheme == Self.scheme else { return nil }
+        switch (url.host(), oids.count) {
+        case ("force-push", 2): self.init(forcePushFrom: oids[0], to: oids[1])
+        case ("since", 1): self.init(since: oids[0])
+        default: return nil
+        }
+    }
+
+    /// `loupe-changes://force-push/<before>/<after>` or `loupe-changes://since/<commit>`.
     public var url: URL {
         // Both are hex, so this always parses.
-        URL(string: "\(Self.scheme)://force-push/\(before)/\(after)")!
+        URL(string: after.map { "\(Self.scheme)://force-push/\(before)/\($0)" } ?? "\(Self.scheme)://since/\(before)")!
     }
 
     private static let scheme = "loupe-changes"
@@ -431,6 +456,39 @@ public struct ChangesLink: Sendable, Equatable {
     private static func isOid(_ text: String) -> Bool {
         !text.isEmpty && text.allSatisfy(\.isHexDigit)
     }
+}
+
+/// A timeline item's ⋯ in the conversation page, which the app answers with a menu of the
+/// changes since each of its commits. Caught by its web view as `ThreadLink`s are.
+public struct ChangesMenuLink: Sendable, Equatable {
+    /// The item it's on, which the menu is shown by.
+    public let item: String
+    /// The commits it offers the changes since, in order.
+    public let commits: [String]
+
+    /// Nil unless there's an item and a commit, each an oid.
+    public init?(item: String, since commits: [String]) {
+        guard !item.isEmpty, !commits.isEmpty, commits.allSatisfy({ ChangesLink(since: $0) != nil }) else { return nil }
+        self.item = item
+        self.commits = commits
+    }
+
+    /// The link a page names, if it's one of these.
+    public init?(url: URL) {
+        guard url.scheme == "loupe-changes", url.host() == "menu",
+              let since = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "since" })?.value
+        else { return nil }
+        self.init(item: String(url.path(percentEncoded: false).trimmingPrefix("/")), since: since.split(separator: ",").map(String.init))
+    }
+
+    /// `loupe-changes://menu/<item id>?since=<oid>,<oid>`.
+    public var url: URL {
+        let id = item.addingPercentEncoding(withAllowedCharacters: Self.idCharacters) ?? item
+        // Only the id varies beyond hex, and it's percent-encoded, so this always parses.
+        return URL(string: "loupe-changes://menu/\(id)?since=\(commits.joined(separator: ","))")!
+    }
+
+    private static let idCharacters = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?"))
 }
 
 /// A link in the conversation page that acts on one of its review threads in the app: shows it

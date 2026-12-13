@@ -108,9 +108,42 @@ struct ConversationHTMLTests {
         ]
         let page = try render(pushed)
 
-        #expect(hrefs(in: page).compactMap(ChangesLink.init(url:)) == [ChangesLink(forcePushFrom: before, to: after)], "the second's earlier head is gone, so it has no link")
-        #expect(page.contains(#"<a class="event-action" href="loupe-changes://force-push/\#(before)/\#(after)">Show changes</a>"#))
+        #expect(hrefs(in: page).compactMap(ChangesLink.init(url:)).filter { $0.after != nil } == [ChangesLink(forcePushFrom: before, to: after)], "the second's earlier head is gone, so it has no link")
+        #expect(page.contains(#"<span class="event-action"><a href="loupe-changes://force-push/\#(before)/\#(after)">Show changes</a>"#))
         #expect(page.contains("force-pushed the branch from <code>4cbb2c6</code> to <code>fa91066</code>"))
+    }
+
+    @Test func eachItemNamingACommitButTheHeadOffersAMenuOfTheChangesSinceIt() throws {
+        let (template, stylesheet) = try templates()
+        let first = "4cbb2c6d16755ad1fff7442412b242ad6c7a8d33"
+        let pushed = "fa910661c07e29e142c4b38f8ee93a422abfd51a"
+        let head = "0123456789abcdef0123456789abcdef01234567"
+        let octocat = Participant(login: "octocat", avatarURL: nil)
+        var since = conversation
+        since.items = [
+            TimelineItem(id: "c1", date: now, actor: octocat, event: .commit(oid: first, headline: "First")),
+            TimelineItem(id: "r1", date: now, actor: octocat, event: .review(state: .approved, bodyHTML: "<p>Fine</p>", comments: []), reviewCommitOid: first),
+            TimelineItem(id: "fp1", date: now, actor: octocat, event: .forcePushed(before: first, after: pushed)),
+            TimelineItem(id: "fp2", date: now, actor: octocat, event: .forcePushed(before: pushed, after: head)),
+            TimelineItem(id: "c2", date: now, actor: octocat, event: .commit(oid: head, headline: "Head")),
+            TimelineItem(id: "r2", date: now, actor: octocat, event: .review(state: .commented, bodyHTML: "<p>Hm</p>", comments: []), reviewCommitOid: head),
+        ]
+        let page = ConversationHTML.page(since, head: head, template: template, stylesheet: stylesheet, now: now)
+
+        let menus = hrefs(in: page).compactMap(ChangesMenuLink.init(url:))
+        #expect(menus.map(\.item) == ["c1", "r1", "fp1", "fp2"], "never on the head alone")
+        #expect(menus.map(\.commits) == [[first], [first], [first, pushed], [pushed]], "both ends of a push, but the head")
+        #expect(page.contains(#"data-changes-menu="c1""#), "found by its item to show the menu by")
+        #expect(page.contains(#"<span class="review-commit">on <code>4cbb2c6</code></span>"#), "a review's header names its commit")
+        #expect(!page.contains("loupe-changes://since/"), "the commits themselves aren't links")
+    }
+
+    @Test func aChangesMenuLinkCarriesItsItemAndCommits() throws {
+        let link = try #require(ChangesMenuLink(item: "PRR_kwDO/a+b=", since: ["abc123", "def456"]))
+        #expect(ChangesMenuLink(url: link.url) == link)
+        #expect(ChangesMenuLink(item: "r1", since: []) == nil)
+        #expect(ChangesMenuLink(item: "r1", since: ["HEAD~1"]) == nil)
+        #expect(ChangesMenuLink(url: try #require(URL(string: "loupe-changes://menu/r1"))) == nil)
     }
 
     @Test func aChangesLinkCarriesOnlyCommitOids() throws {
@@ -119,6 +152,10 @@ struct ConversationHTMLTests {
         #expect(ChangesLink(forcePushFrom: "abc", to: "not/an/oid") == nil)
         #expect(ChangesLink(url: try #require(URL(string: "loupe-changes://force-push/abc"))) == nil)
         #expect(ChangesLink(url: try #require(URL(string: "loupe-thread://force-push/abc/def"))) == nil)
+        let since = try #require(ChangesLink(since: "abc123"))
+        #expect(ChangesLink(url: since.url) == since)
+        #expect(since.after == nil)
+        #expect(ChangesLink(since: "HEAD~1") == nil)
     }
 
     @Test func aThreadLinkCarriesAnyThreadId() throws {

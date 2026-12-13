@@ -374,7 +374,8 @@ time { color: var(--muted); }
 .item.event, .item.commits { margin-bottom: 8px; }
 .item.event strong { color: var(--fg); }
 .event-action { margin-left: auto; flex: none; font-size: 12px; color: var(--muted); }
-.event-action:hover { color: var(--link); }
+.event-action a { color: var(--muted); }
+.event-action a:hover { color: var(--link); }
 .icon {
   width: 32px;
   height: 32px;
@@ -394,6 +395,12 @@ time { color: var(--muted); }
 .commits li { display: flex; gap: 8px; align-items: center; padding: 3px 0; }
 .commits .headline { flex: 1; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .commits .sha { color: var(--muted); }
+.review-commit { color: var(--muted); }
+.event-action a + a { margin-left: 12px; }
+.changes-menu { color: var(--muted); text-decoration: none; font-weight: 600; letter-spacing: 1px; padding: 0 4px; border-radius: 4px; }
+.changes-menu:hover { color: var(--link); background: var(--neutral-bg); text-decoration: none; }
+.commits .changes-menu { margin-left: 4px; }
+.header-menu { float: right; margin-left: 12px; line-height: 20px; }
 .commits time { white-space: nowrap; }
 
 /* CI on the head commit. */

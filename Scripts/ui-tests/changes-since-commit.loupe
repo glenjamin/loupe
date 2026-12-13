@@ -1,0 +1,15 @@
+# Each timeline item naming a commit but the head has a ⋯ offering the changes since it: a
+# commit, a force-push (either end), and a review, whose header names its commit. The page's
+# content isn't in the accessibility tree, so its menu is covered by the tests; these snaps show
+# where the ⋯ sits.
+wait settled
+open tamarinworks/atrium#2928
+wait settled
+wait until text "Fetching the conversation…" missing timeout 20s
+wait settled
+scroll #github-page down 650
+snap pushes-and-review #github-page
+scroll #github-page down 900
+snap commits #github-page
+scroll #github-page down 400
+snap approval #github-page

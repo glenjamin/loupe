@@ -982,7 +982,8 @@ struct CommitList: View {
                                 .foregroundStyle(.tertiary)
                         }
                     }
-                    if anchor.kind != .forcePush {
+                    // Their titles name it already.
+                    if anchor.kind != .forcePush, anchor.kind != .commit {
                         Text(verbatim: String(anchor.oid.prefix(7)))
                             .monospaced()
                             .foregroundStyle(.tertiary)
@@ -1049,6 +1050,7 @@ struct HoverHelp: HoverPopoverContent {
         case .lastOpened: "Only rebased since you last opened it, at \(oid)"
         case .forcePush: "Only rebased by this push"
         case let .othersReview(logins): "Only rebased since \(reviewsOf(logins)), at \(oid)"
+        case .commit: "Only rebased since \(oid)"
         }
         switch state {
         case .onlyRebased:
@@ -1657,6 +1659,7 @@ private func anchorTitle(_ anchor: ChangesAnchor) -> String {
     case .lastOpened: "Since you last opened it"
     case .forcePush: "Force-push \(anchor.oid.prefix(7)) → \(anchor.head?.prefix(7) ?? "head")"
     case let .othersReview(logins): "Since \(reviewsOf(logins))"
+    case .commit: "Since \(anchor.oid.prefix(7))"
     }
 }
 
@@ -1671,6 +1674,7 @@ private func anchorVerb(_ kind: ChangesAnchor.Kind) -> String {
     case .lastReview, .othersReview: "reviewed"
     case .lastOpened: "opened"
     case .forcePush: "pushed"
+    case .commit: "committed"
     }
 }
 

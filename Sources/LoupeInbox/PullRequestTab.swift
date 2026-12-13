@@ -203,6 +203,8 @@ public final class PullRequestTab: Identifiable {
     /// The force-pushes whose changes the viewer asked to see from the conversation, oldest
     /// first, kept while the tab is open.
     private var forcePushes: [ChangesAnchor] = []
+    /// The commits the viewer asked from the conversation to see the changes since.
+    private var pickedCommits: [ChangesAnchor] = []
     /// Whether the changes since each anchor can be shown, by the range from the anchor to the
     /// head they're shown up to.
     private var anchorStates: [DiffRange: AnchorState] = [:]
@@ -733,7 +735,7 @@ public final class PullRequestTab: Identifiable {
         guard case let .ready(review) = phase else { return [] }
         let lastReview = conversation?.viewerReview.map { ChangesAnchor(kind: .lastReview, oid: $0.commitOid, at: $0.submittedAt) }
         let lastOpened = lastOpened.map { ChangesAnchor(kind: .lastOpened, oid: $0.headRefOid, at: $0.seenAt) }
-        return ([lastReview, lastOpened].compactMap { $0 } + othersReviews).filter { $0.oid != review.headOid } + forcePushes
+        return ([lastReview, lastOpened].compactMap { $0 } + othersReviews + pickedCommits).filter { $0.oid != review.headOid } + forcePushes
     }
 
     /// Each reviewer's latest submitted review but the viewer's, newest first, with those on one
@@ -874,6 +876,29 @@ public final class PullRequestTab: Identifiable {
         section = .files
         await show(.all)
         selectedFile = path
+    }
+
+    /// Shows the changes since `commit` up to the head, as a commit's oid in the conversation
+    /// asks: the files, with them picked in the picker, which keeps them as a choice while the
+    /// tab is open. When they can't be shown, the picker is opened on them to say why.
+    public func showChanges(since commit: String) async {
+        section = .files
+        await load()
+        guard case let .ready(review) = phase, commit != review.headOid else { return }
+        let anchor: ChangesAnchor
+        if let known = anchors.first(where: { $0.oid == commit && $0.head == nil }) {
+            anchor = known
+        } else {
+            let committed = conversation?.items.first { if case let .commit(oid, _) = $0.event { oid == commit } else { false } }
+            anchor = ChangesAnchor(kind: .commit, oid: commit, at: committed?.date)
+            pickedCommits.append(anchor)
+        }
+        await prepareAnchors()
+        if anchorState(of: anchor) == .ready {
+            await show(.since(anchor))
+        } else {
+            isPickingCommit = true
+        }
     }
 
     /// Shows the changes a force-push made, from the head it replaced to the one it pushed, as
@@ -1894,6 +1919,8 @@ public struct ChangesAnchor: Hashable, Sendable {
         case forcePush
         /// The head others' latest reviews were made against, with their logins.
         case othersReview(by: [String])
+        /// A commit the viewer picked in the conversation.
+        case commit
     }
 
     public let kind: Kind

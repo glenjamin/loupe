@@ -213,7 +213,12 @@ final class ConversationPage: GitHubWebPage {
         page.openThreadLink = { [weak tab] link in Task { await tab?.follow(link) } }
         page.openReactionLink = { [weak tab] link in Task { await tab?.react(link) } }
         page.openCommentLink = { [weak tab] link in Task { await tab?.follow(link) } }
-        page.openChangesLink = { [weak tab] link in Task { await tab?.showForcePush(from: link.before, to: link.after) } }
+        page.openChangesLink = { [weak tab] link in
+            Task {
+                if let after = link.after { await tab?.showForcePush(from: link.before, to: after) } else { await tab?.showChanges(since: link.before) }
+            }
+        }
+        page.openChangesMenu = { [weak page] link in Task { await page?.showChangesMenu(link) } }
         page.lookUpPullRequestTitles = { [weak tab] in await tab?.tooltips(of: $0) ?? [:] }
         page.playAttachedVideos { [weak tab] in await tab?.signedAttachmentURL($0) }
         pages.setObject(page, forKey: tab)
@@ -251,7 +256,7 @@ final class ConversationPage: GitHubWebPage {
         shown = conversation
         requested += 1
         let request = requested
-        let html = ConversationHTML.page(conversation, template: Self.template.html, stylesheet: Self.template.css)
+        let html = ConversationHTML.page(conversation, head: tab?.pullRequest.headRefOid, template: Self.template.html, stylesheet: Self.template.css)
         // A page still loading has no place of its own yet; the one it replaced is kept for it.
         guard isReplacing, isLoaded else { return load(html, baseURL: Self.baseURL) }
         Task {
@@ -403,6 +408,18 @@ final class ConversationPage: GitHubWebPage {
         return true
     }
 
+    /// The menu of the changes since each commit a timeline item's ⋯ offers, under the ⋯.
+    func showChangesMenu(_ link: ChangesMenuLink) async {
+        guard let rect = await rectOfLink(#"[data-changes-menu="${CSS.escape(id)}"]"#, id: link.item) else { return }
+        let menu = NSMenu()
+        for commit in link.commits {
+            menu.addItem(ActionMenuItem(title: "Show Changes Since \(commit.prefix(7))") { [weak tab] in
+                Task { await tab?.showChanges(since: commit) }
+            })
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: rect.minX, y: webView.isFlipped ? rect.maxY : rect.minY), in: webView)
+    }
+
     /// Where "Add a comment…" sits in the web view, scrolled into view if need be; nil if the
     /// page has none.
     private func rectOfCommentLink() async -> NSRect? {
@@ -501,5 +518,26 @@ extension ConversationPage: NSPopoverDelegate {
         guard let replyPopover else { return }
         self.replyPopover = nil
         if tab?.threadActivity.replyingInConversation == replyPopover.threadId { tab?.threadActivity.closeConversationReply() }
+    }
+}
+
+/// A menu item that runs `action` when chosen.
+@MainActor
+private final class ActionMenuItem: NSMenuItem {
+    private let run: @MainActor () -> Void
+
+    init(title: String, action run: @escaping @MainActor () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(choose), keyEquivalent: "")
+        target = self
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) {
+        fatalError("not used from a nib")
+    }
+
+    @objc private func choose() {
+        run()
     }
 }

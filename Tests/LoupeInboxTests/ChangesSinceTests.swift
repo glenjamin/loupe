@@ -224,6 +224,28 @@ struct ChangesSinceTests {
         #expect(tab.isPickingCommit, "the picker says why")
     }
 
+    @Test func aCommitPickedInTheConversationShowsTheChangesSinceItAndStaysAChoice() async throws {
+        let app = try await SinceApp()
+        let (pullRequest, first) = try await app.pushPullRequest()
+        let second = try await app.pushCommit(["README": "An app that says hi.\n"], to: pullRequest)
+        let third = try await app.pushCommit(["app.go": "package app\n\nfunc Hello() string { return \"hi\" }\n"], to: pullRequest)
+        let tab = try await app.open(pullRequest)
+
+        await tab.showChanges(since: second)
+        let anchor = try #require(tab.anchors.first { $0.kind == .commit })
+        #expect(anchor.oid == second)
+        #expect(tab.section == .files)
+        #expect(tab.shownChoice == .since(anchor))
+        #expect(tab.shown?.files.map(\.path) == ["app.go"], "only what came after it")
+
+        await tab.showChanges(since: first)
+        #expect(tab.anchors.filter { $0.kind == .commit }.map(\.oid) == [second, first], "each stays a choice while the tab is open")
+        #expect(tab.shown?.files.map(\.path) == ["README", "app.go"])
+
+        await tab.showChanges(since: third)
+        #expect(!tab.anchors.contains { $0.oid == third }, "the head has nothing since it")
+    }
+
     @Test func aForcePushInTheConversationShowsWhatThatPushChanged() async throws {
         let app = try await SinceApp()
         let (pullRequest, first) = try await app.pushPullRequest()

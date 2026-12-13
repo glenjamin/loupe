@@ -21,6 +21,8 @@ class GitHubWebPage: NSObject {
     var openCommentLink: @MainActor (CommentLink) -> Void = { _ in }
     /// Shows the changes a force-push's "Show changes" names; set by whoever makes the page.
     var openChangesLink: @MainActor (ChangesLink) -> Void = { _ in }
+    /// Shows the menu a timeline item's ⋯ asks for; set by whoever makes the page.
+    var openChangesMenu: @MainActor (ChangesMenuLink) -> Void = { _ in }
     /// Finds the titles of the PRs the page links to, for their tooltips; nil for none.
     var lookUpPullRequestTitles: (@MainActor ([PullRequestLink]) async -> [PullRequestLink: String])?
     /// Whether the latest page has finished loading, images and diagrams included.
@@ -132,6 +134,7 @@ extension GitHubWebPage: WKNavigationDelegate, WKUIDelegate {
         if let url = action.request.url, let link = ReactionLink(url: url) { return openReactionLink(link) }
         if let url = action.request.url, let link = CommentLink(url: url) { return openCommentLink(link) }
         if let url = action.request.url, let link = ChangesLink(url: url) { return openChangesLink(link) }
+        if let url = action.request.url, let link = ChangesMenuLink(url: url) { return openChangesMenu(link) }
         let inBrowserTab = action.modifierFlags.contains(.command) || action.buttonNumber == middleMouseButton
         followLink(action.request.url, inBrowserTab: inBrowserTab, openPullRequest: openPullRequestLink)
     }

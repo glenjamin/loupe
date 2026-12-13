@@ -750,6 +750,10 @@ While the viewer has a review pending, a reply goes into it through GraphQL's `a
 
 Seeing what a colleague reviewed, and what came after, is as useful as seeing what's new since your own review. So the picker offers "Since alice's review" for each reviewer's latest submitted review but the viewer's and the author's, newest first, with reviews made against the same head in one row ("Since alice's and bob's reviews"), and none for a review made against the current head. The head comes from each review's `commit` in the timeline, not `latestReviews`: that one drops a reviewer once they're asked to review again, and it counts a bare reply in a thread as a review, whose `commit` can be an older head the thread was on. The timeline leaves bare replies out, and it's in order, which breaks ties in GitHub's whole-second times.
 
+### Any commit the conversation names offers the changes since it, from a ⋯ menu
+
+A reviewer often wants what's changed since a point they pick: a commit they last looked at, an end of a force-push, the head someone reviewed. So each commit row, force-push and submitted review in the conversation has a ⋯ whose native menu offers "Show Changes Since <oid>" for its commit, both ends of a push, or the commit the review was made on, which the review's header now names. Choosing one shows the files with it picked in the commit picker, where it stays a choice while the tab is open, reusing a choice the picker already has for that commit. The head offers nothing, as nothing is since it, so a row whose only commit is the head has no ⋯. Making the oids themselves links was tried first, but they read as plain text until hovered, so nobody would find them; the ⋯ is where a Mac user looks for more. The page runs no script, so the ⋯ is a link the app catches, and it pops the menu under the ⋯ natively. A merge's commit offers nothing, as the head is behind it.
+
 ## Not yet decided
 
 Nothing is pending.
