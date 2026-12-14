@@ -2517,6 +2517,10 @@ private func editorPlan(for tab: PullRequestTab) async -> String {
     guard let checkout = tab.editorCheckout, let editor = tab.editor else {
         return "\(tab.title): editor: no checkout resolved, button disabled"
     }
+    let names = [pullRequest.headRefName, "pr-\(pullRequest.number)"]
+    if let worktree = try? await CheckoutSwitcher().worktree(holding: names, besides: checkout) {
+        return "\(tab.title): editor: \(editor.name), branch \(pullRequest.headRefName) in worktree \(worktree.directory.path(percentEncoded: false)), asks first"
+    }
     let state: String
     do {
         try await CheckoutSwitcher().ensureClean(checkout)

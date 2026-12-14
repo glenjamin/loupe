@@ -5,7 +5,7 @@ import Foundation
 /// review threads: atrium #2928, awaiting the viewer's review, whose conversation is the one
 /// `FakeConversations` serves, with its threads' files, and which conflicts with master, moved on
 /// since; the viewer's own gazette #272, a change in the middle of a method, and #273,
-/// stacked on it; and rewind #185, which reformats as it changes. Each checkout is `<directory>/<name>`, as the app looks for one, its
+/// stacked on it and checked out in a worktree; and rewind #185, which reformats as it changes. Each checkout is `<directory>/<name>`, as the app looks for one, its
 /// origin and the contributor's clone beside it under `.origins`, and what each PR's branch holds
 /// is written to `branches.json` for `FixtureGitHub` to serve. Every commit has the same date,
 /// so a build always makes the same oids.
@@ -92,6 +92,12 @@ public enum FixtureCheckouts {
             "batch/status.go": "package batch\n\nimport \"fmt\"\n\n// Status says how much of a batch the cache holds.\ntype Status struct {\n\tHeld  int\n\tTotal int\n}\n\n" + describe(name: "Describe"),
         ], message: "Serve BatchCacheStatus from gazette")
         try await repo.push(asPullRequest: 273)
+        // #273's branch is checked out in a worktree beside the checkout, with a note of its own
+        // not yet committed. Its paths are relative so a copy of the checkouts keeps working.
+        let worktree = directory.appending(path: "gazette-batch-status", directoryHint: .isDirectory)
+        try await repo.git(["fetch", "--quiet", "origin"], in: repo.checkout)
+        try await repo.git(["worktree", "add", "--quiet", "--relative-paths", worktree.path(percentEncoded: false), "serve-batchcachestatus-gazette"], in: repo.checkout)
+        try "Check the batch sizes against production.\n".write(to: worktree.appending(path: "notes.txt"), atomically: true, encoding: .utf8)
         return [
             try branch("tamarinworks/gazette", 272, base: master, commits: [skip]),
             try branch("tamarinworks/gazette", 273, base: skip, commits: [status, served]),

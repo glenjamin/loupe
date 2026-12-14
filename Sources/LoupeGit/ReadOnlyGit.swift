@@ -50,6 +50,8 @@ private func isReading(_ arguments: [String], environment: [String: String]) -> 
         return environment["GIT_INDEX_FILE"] != nil
     case "config":
         return options.contains { ["--get", "--get-all", "--get-regexp", "--list", "-l"].contains($0) }
+    case "worktree":
+        return options.first == "list"
     case "fetch":
         // A refspec naming where it goes must go under Loupe's refs; one that doesn't only
         // updates the remote's tracking branch, as any fetch would.

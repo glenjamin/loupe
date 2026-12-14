@@ -541,6 +541,9 @@ struct OpenInEditorButton: View {
         } message: { report in
             Text(report.message)
         }
+        .sheet(item: Binding(get: { launch.worktreeChoice }, set: { launch.worktreeChoice = $0 })) { choice in
+            WorktreeChoiceSheet(choice: choice, tab: tab)
+        }
     }
 
     private var help: String {

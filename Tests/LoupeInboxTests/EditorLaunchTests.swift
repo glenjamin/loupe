@@ -81,6 +81,101 @@ struct EditorLaunchTests {
         #expect(report.message.contains("fork"))
         #expect(try await repo.git(["branch", "--show-current"], in: repo.checkout) == "pr-\(pullRequest.number)")
     }
+
+    @Test func aBranchInAnotherWorktreeAsksFirstShowingBothAndCanOpenTheWorktreeUpToDate() async throws {
+        let app = try await EditorApp()
+        let repo = try await FakeRepository()
+        let (pullRequest, head) = try await app.pushPullRequest(in: repo)
+        let worktree = try await repo.addWorktree(pullRequest.headRefName, at: "main")
+        let tab = try await app.open(pullRequest)
+
+        var opened: [URL] = []
+        await tab.openInEditor { opened.append($1) }
+
+        #expect(opened.isEmpty, "nothing happens until the viewer chooses")
+        let choice = try #require(tab.editorLaunch.worktreeChoice)
+        #expect(choice.worktree.directory.resolvingSymlinksInPath() == worktree)
+        #expect(choice.worktreeStatus?.branch == pullRequest.headRefName)
+        #expect(choice.worktreeStatus?.isClean == true)
+        #expect(choice.checkout.branch == "main")
+        #expect(choice.checkout.isClean)
+        #expect(choice.canOpenWorktree && choice.canMoveToCheckout)
+
+        await tab.openWorktree { opened.append($1) }
+
+        #expect(tab.editorLaunch.worktreeChoice == nil)
+        #expect(opened.map { $0.resolvingSymlinksInPath() } == [worktree])
+        #expect(tab.editorLaunch.report == nil)
+        #expect(try await repo.git(["rev-parse", "HEAD"], in: worktree) == head, "brought up to the PR's head")
+        #expect(try await repo.git(["branch", "--show-current"], in: repo.checkout) == "main")
+    }
+
+    @Test func movingTheBranchRemovesTheWorktreeAndChecksItOutInTheCheckout() async throws {
+        let app = try await EditorApp()
+        let repo = try await FakeRepository()
+        let (pullRequest, head) = try await app.pushPullRequest(in: repo)
+        let worktree = try await repo.addWorktree(pullRequest.headRefName, at: "main")
+        let tab = try await app.open(pullRequest)
+        await tab.openInEditor { _, _ in }
+
+        var opened: [URL] = []
+        await tab.moveBranchToCheckout { opened.append($1) }
+
+        #expect(opened == [repo.checkout])
+        #expect(tab.editorLaunch.report == nil)
+        #expect(!FileManager.default.fileExists(atPath: worktree.path(percentEncoded: false)))
+        #expect(try await repo.git(["branch", "--show-current"], in: repo.checkout) == pullRequest.headRefName)
+        #expect(try await repo.git(["rev-parse", "HEAD"], in: repo.checkout) == head)
+    }
+
+    @Test func aWorktreeWithChangesCantBeMovedAndOpensAsItIs() async throws {
+        let app = try await EditorApp()
+        let repo = try await FakeRepository()
+        let (pullRequest, _) = try await app.pushPullRequest(in: repo)
+        let worktree = try await repo.addWorktree(pullRequest.headRefName, at: "main")
+        try "notes\n".write(to: worktree.appending(path: "notes.txt"), atomically: true, encoding: .utf8)
+        let before = try await repo.git(["rev-parse", "HEAD"], in: worktree)
+        let tab = try await app.open(pullRequest)
+        await tab.openInEditor { _, _ in }
+
+        let choice = try #require(tab.editorLaunch.worktreeChoice)
+        #expect(choice.worktreeStatus?.problem == .uncommittedChanges(checkout: choice.worktree.directory))
+        #expect(!choice.canMoveToCheckout)
+        #expect(choice.canOpenWorktree)
+
+        var opened = 0
+        await tab.openWorktree { _, _ in opened += 1 }
+
+        #expect(opened == 1)
+        let report = try #require(tab.editorLaunch.report)
+        #expect(!report.isFailure)
+        #expect(report.message.contains("uncommitted changes"))
+        #expect(try await repo.git(["rev-parse", "HEAD"], in: worktree) == before, "left as it was")
+    }
+
+    @Test func aCheckoutWithChangesCantTakeTheBranchFromAWorktree() async throws {
+        let app = try await EditorApp()
+        let repo = try await FakeRepository()
+        let (pullRequest, _) = try await app.pushPullRequest(in: repo)
+        _ = try await repo.addWorktree(pullRequest.headRefName, at: "main")
+        try "changed\n".write(to: repo.checkout.appending(path: "README"), atomically: true, encoding: .utf8)
+        let tab = try await app.open(pullRequest)
+        await tab.openInEditor { _, _ in }
+
+        let choice = try #require(tab.editorLaunch.worktreeChoice)
+        #expect(choice.worktreeStatus?.isClean == true)
+        #expect(!choice.checkout.isClean)
+        #expect(!choice.canMoveToCheckout)
+    }
+}
+
+private extension FakeRepository {
+    /// A worktree of the checkout beside it with a new `branch` from `start` checked out.
+    func addWorktree(_ branch: String, at start: String) async throws -> URL {
+        let directory = root.appending(path: "worktree", directoryHint: .isDirectory)
+        try await git(["worktree", "add", "--quiet", "-b", branch, directory.path(percentEncoded: false), start], in: checkout)
+        return directory
+    }
 }
 
 private struct NotInstalled: Error, LocalizedError {

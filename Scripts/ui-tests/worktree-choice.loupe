@@ -1,0 +1,16 @@
+# "Open in" on a PR whose branch another worktree has asks first, showing both; with changes in the worktree it can only be opened, not moved.
+wait settled
+open tamarinworks/gazette#273
+wait settled
+wait until button ~"Open in" is enabled timeout 20s
+click button ~"Open in"
+wait until text ~"is checked out in another worktree" timeout 20s
+expect text "serve-batchcachestatus-gazette"
+expect text "master"
+expect text "Uncommitted changes"
+expect text "Clean"
+expect button "Remove Worktree and Use Checkout" is disabled
+expect button ~"Open Worktree in" is enabled
+snap worktree-choice AXSheet
+click button "Cancel"
+wait until AXSheet missing
