@@ -4,26 +4,38 @@ import SwiftUI
 
 /// The PR's stack across the header, bottom first as GitHub's stack map reads up from the
 /// base: `gazette #277 → #278 → #281`, each with its review glyph. This PR is in bold; clicking
-/// any other opens it, or shows its tab. Where several PRs are stacked on one they're side by
-/// side, and the line ends there.
+/// any other opens it, or shows its tab. A stack that forks has a row for each further branch,
+/// starting under the PR it forks from: `↳ #279`.
 struct StackBar: View {
     let line: StackLine
     let tab: PullRequestTab
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(line.branches.enumerated()), id: \.offset) { index, branch in
+                row(branch, sharing: line.sharedLength(of: index))
+            }
+        }
+    }
+
+    /// A branch, its first `shared` PRs left as space as the rows above show them.
+    private func row(_ branch: [PullRequestSummary], sharing shared: Int) -> some View {
         HStack(spacing: 4) {
             Image(systemName: "square.stack.3d.up")
                 .help("Stacked pull requests, from the bottom up")
-            ForEach(Array(line.levels.enumerated()), id: \.offset) { index, level in
+                .opacity(shared == 0 ? 1 : 0)
+                .accessibilityHidden(shared > 0)
+            ForEach(Array(branch.enumerated()), id: \.element.id) { index, pullRequest in
                 if index > 0 {
-                    Image(systemName: "arrow.right")
+                    Image(systemName: index == shared ? "arrow.turn.down.right" : "arrow.right")
                         .imageScale(.small)
                         .foregroundStyle(.tertiary)
+                        .opacity(index < shared ? 0 : 1)
+                        .accessibilityHidden(index < shared)
                 }
-                ForEach(Array(level.enumerated()), id: \.element.id) { sibling, pullRequest in
-                    if sibling > 0 {
-                        Text(verbatim: "·").foregroundStyle(.tertiary)
-                    }
+                if index < shared {
+                    label(pullRequest, named: index == 0).hidden()
+                } else {
                     entry(pullRequest, named: index == 0)
                 }
             }
@@ -32,13 +44,8 @@ struct StackBar: View {
 
     @ViewBuilder
     private func entry(_ pullRequest: PullRequestSummary, named: Bool) -> some View {
-        let label = HStack(spacing: 3) {
-            Text(verbatim: named ? "\(repositoryName(pullRequest)) #\(pullRequest.number)" : "#\(pullRequest.number)")
-                .monospacedDigit()
-            StackReviewGlyph(pullRequest: pullRequest)
-        }
         if pullRequest.id == line.current {
-            label
+            label(pullRequest, named: named)
                 .fontWeight(.semibold)
                 .foregroundStyle(.primary)
                 .help("This PR: \(pullRequest.title)")
@@ -46,12 +53,20 @@ struct StackBar: View {
             Button {
                 Task { await tab.open(PullRequestLink(repository: pullRequest.repository, number: pullRequest.number)) }
             } label: {
-                label.contentShape(Rectangle())
+                label(pullRequest, named: named).contentShape(Rectangle())
             }
             .background(StackEntryMarker())
             .buttonStyle(.plain)
             .foregroundStyle(Color.accentColor)
             .help("Open \(repositoryName(pullRequest)) #\(pullRequest.number): \(pullRequest.title) (\(StackReviewGlyph.words(pullRequest)))")
+        }
+    }
+
+    private func label(_ pullRequest: PullRequestSummary, named: Bool) -> some View {
+        HStack(spacing: 3) {
+            Text(verbatim: named ? "\(repositoryName(pullRequest)) #\(pullRequest.number)" : "#\(pullRequest.number)")
+                .monospacedDigit()
+            StackReviewGlyph(pullRequest: pullRequest)
         }
     }
 }

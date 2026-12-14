@@ -1230,10 +1230,12 @@ private func saveSnapshotsAfterClickingStacks(in windows: WindowManager, to dire
     var urls: [URL] = []
     for id in original {
         guard let tab = tabs.tab(id: id), let line = tab.stackLine else { continue }
-        let levels = line.levels.map { level in
-            level.map { "#\($0.number)\($0.id == line.current ? " (this)" : "") \(StackReviewGlyph.words($0))" }.joined(separator: " · ")
+        let branches = line.branches.enumerated().map { index, branch in
+            let shared = line.sharedLength(of: index)
+            let shown = branch.dropFirst(shared).map { "#\($0.number)\($0.id == line.current ? " (this)" : "") \(StackReviewGlyph.words($0))" }
+            return (shared > 0 ? "↳ " : "") + shown.joined(separator: " → ")
         }
-        print("\(tab.title): stack \(levels.joined(separator: " → ")); merge first: \(tab.mergeFirst.map { "#\($0.number)" } ?? "nothing")")
+        print("\(tab.title): stack \(branches.joined(separator: " | ")); merge first: \(tab.mergeFirst.map { "#\($0.number)" } ?? "nothing")")
         windows.select(id)
         try? await Task.sleep(for: .milliseconds(300))
         window.layoutIfNeeded()

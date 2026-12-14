@@ -21,12 +21,12 @@ struct StackTests {
         app.tabs.open(middle)
         let tab = try #require(app.tabs.tab(id: middle.id))
         let line = try #require(tab.stackLine)
-        #expect(line.levels.map { $0.map(\.number) } == [[277], [278], [281]])
+        #expect(line.branches.map { $0.map(\.number) } == [[277, 278, 281]])
         #expect(line.current == middle.id)
 
         // The stack outlasts a relaunch, as what's stacked with a listed PR is stored.
         let nextRun = try #require(app.relaunch().tab(id: middle.id))
-        #expect(nextRun.stackLine?.levels.map { $0.map(\.number) } == [[277], [278], [281]])
+        #expect(nextRun.stackLine?.branches.map { $0.map(\.number) } == [[277, 278, 281]])
 
         // Clicking a member opens its tab, whether or not it's listed.
         await tab.open(PullRequestLink(repository: "tamarinworks/gazette", number: 281))
@@ -46,14 +46,14 @@ struct StackTests {
 
         app.tabs.open(try #require(app.mine.first { $0.id == mine.id }))
         let line = try #require(app.tabs.tab(id: mine.id)?.stackLine)
-        #expect(line.levels.map { $0.map(\.number) } == [[900], [901], [902]])
+        #expect(line.branches.map { $0.map(\.number) } == [[900, 901, 902]])
         // Neither of the two below is in a list, so the row says what it's on.
         let listed = try #require(app.tabs.lists.listing(in: .mine, includingStale: true).first { $0.id == mine.id })
         #expect(listed.parent?.number == 901)
         #expect(listed.depth == 0)
     }
 
-    @Test func aPullRequestWithTwoOnItShowsThemSideBySideAndEndsTheLine() async throws {
+    @Test func aForkedStackShowsEveryBranchFromAnyOfItsPullRequests() async throws {
         let app = try await ConversationApp()
         let base = try await app.github.openPullRequest(number: 910, by: FakeGitHub.viewer)
         let left = try await app.github.openPullRequest(number: 911, by: FakeGitHub.viewer)
@@ -69,9 +69,12 @@ struct StackTests {
         let listedBase = try #require(mine.first { $0.id == base.id })
         let listedLeft = try #require(mine.first { $0.id == left.id })
         let line = try #require(stacks.line(through: listedBase))
-        #expect(line.levels.map { $0.map(\.number) } == [[910], [911, 912]])
-        let fromLeft = try #require(stacks.line(through: listedLeft))
-        #expect(fromLeft.levels.map { $0.map(\.number) } == [[910], [911], [913]])
+        #expect(line.branches.map { $0.map(\.number) } == [[910, 911, 913], [910, 912]])
+        #expect(line.sharedLength(of: 1) == 1, "the second branch forks after #910")
+        // From a branch, the other branch is still shown.
+        let listedRight = try #require(mine.first { $0.id == right.id })
+        #expect(stacks.line(through: listedRight)?.branches == line.branches)
+        #expect(stacks.line(through: listedLeft)?.branches == line.branches)
 
         // Listed as a tree: each branch of the fork after the PR it's on, the deeper one further in.
         let group = app.tabs.lists.listing(in: .mine, includingStale: true).filter { (910...913).contains($0.pullRequest.number) }
@@ -152,16 +155,16 @@ struct StackTests {
         let tab = try #require(app.tabs.tab(id: bottom.id))
         #expect(tab.pullRequest.state == .merged)
         let line = try #require(tab.stackLine)
-        #expect(line.levels.map { $0.map(\.number) } == [[277], [278], [281]])
+        #expect(line.branches.map { $0.map(\.number) } == [[277, 278, 281]])
         #expect(line.current == bottom.id)
 
         // The open PRs' own stack leaves the merged one out, as it no longer waits on it.
         let middle = try #require(app.tabs.lists.pullRequest(id: "PR_kwDOAYVX-88AAAABI5AxRA"))
-        #expect(app.tabs.lists.stacks.line(through: middle)?.levels.map { $0.map(\.number) } == [[278], [281]])
+        #expect(app.tabs.lists.stacks.line(through: middle)?.branches.map { $0.map(\.number) } == [[278, 281]])
 
         // It outlasts a relaunch, with the member in neither list kept for it.
         let nextRun = try #require(app.relaunch().tab(id: bottom.id))
-        #expect(nextRun.stackLine?.levels.map { $0.map(\.number) } == [[277], [278], [281]])
+        #expect(nextRun.stackLine?.branches.map { $0.map(\.number) } == [[277, 278, 281]])
     }
 
     @Test func aMergedParentInNeitherListDropsOutAndIsLetGoWhenItsBranchStays() async throws {
@@ -195,7 +198,7 @@ struct StackTests {
         #expect(top.stackParentId == bottom.id)
         #expect(bottom.stackPosition == 1)
         #expect(bottom.stackParentId == nil)
-        #expect(PullRequestStacks(found).line(through: top)?.levels.map { $0.map(\.number) } == [[277], [278]])
+        #expect(PullRequestStacks(found).line(through: top)?.branches.map { $0.map(\.number) } == [[277, 278]])
     }
 
     @Test func aGitHubStackIsLookedUpOnceThroughAnyMember() async throws {

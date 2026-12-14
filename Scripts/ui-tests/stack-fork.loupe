@@ -1,0 +1,17 @@
+# A stack that forks shows every branch in the header, whichever PR of it is shown: lily #1351
+# and #1355 are both on #1325.
+wait settled
+open tamarinworks/lily#1355
+wait settled
+expect button ~"#1351"
+snap stack-fork-from-branch
+
+open tamarinworks/lily#1325
+wait settled
+expect button ~"#1351"
+expect button ~"#1355"
+snap stack-fork-from-bottom
+
+click button ~"#1351"
+wait until window has title ~"lily #1351"
+expect button ~"#1355"

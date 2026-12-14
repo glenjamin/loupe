@@ -78,28 +78,14 @@ public struct PullRequestStacks: Sendable {
         parents[pullRequest.id] != nil || children[pullRequest.id] != nil
     }
 
-    /// The stack as seen from `pullRequest`, for its header: the PRs below it from the bottom up,
-    /// then it, then those above while there's one on each; where several PRs are stacked on the
-    /// same one they're one level, side by side, and the line ends there. Nil when it isn't
-    /// stacked. A merged or closed PR, no longer stacked on anything, has its GitHub stack's
-    /// members as they were placed, merged ones included, so it still shows what it was part of.
+    /// The whole stack `pullRequest` is in, for its header: every path from the bottom up to a
+    /// PR with none on it, a fork's branches lowest number first. Nil when it isn't stacked. A
+    /// merged or closed PR, no longer stacked on anything, has its GitHub stack's members as they
+    /// were placed, merged ones included, so it still shows what it was part of.
     public func line(through pullRequest: PullRequestSummary) -> StackLine? {
         if pullRequest.state != .open { return formerLine(through: pullRequest) }
         guard byId[pullRequest.id] != nil, isStacked(pullRequest) else { return nil }
-        var below: [PullRequestSummary] = []
-        var current = pullRequest
-        while let parent = parent(of: current) {
-            below.insert(parent, at: 0)
-            current = parent
-        }
-        var above: [[PullRequestSummary]] = []
-        var top = children(of: pullRequest)
-        while !top.isEmpty {
-            above.append(top)
-            guard top.count == 1 else { break }
-            top = children(of: top[0])
-        }
-        return StackLine(levels: below.map { [$0] } + [[pullRequest]] + above, current: pullRequest.id)
+        return StackLine(branches: branches(from: bottom(of: pullRequest)), current: pullRequest.id)
     }
 
     /// `pullRequests`, as a list orders them, with each stack's members brought together where
@@ -133,7 +119,7 @@ public struct PullRequestStacks: Sendable {
         let others = (gitHubStacks[stackId] ?? []).filter { $0.id != pullRequest.id }
         guard !others.isEmpty else { return nil }
         let members = (others + [pullRequest]).sorted { ($0.stackPosition ?? .max, $0.number) < ($1.stackPosition ?? .max, $1.number) }
-        return StackLine(levels: members.map { [$0] }, current: pullRequest.id)
+        return StackLine(branches: [members], current: pullRequest.id)
     }
 
     /// Below this one, nearest first.
@@ -149,6 +135,12 @@ public struct PullRequestStacks: Sendable {
 
     private func bottom(of pullRequest: PullRequestSummary) -> PullRequestSummary {
         ancestors(of: pullRequest).last ?? pullRequest
+    }
+
+    /// Each path from the PR up to one with none on it, in the order `members` meets them.
+    private func branches(from pullRequest: PullRequestSummary) -> [[PullRequestSummary]] {
+        let above = children(of: pullRequest).flatMap(branches)
+        return above.isEmpty ? [[pullRequest]] : above.map { [pullRequest] + $0 }
     }
 
     /// The PR and everything stacked on it, each before those on it.
@@ -186,16 +178,22 @@ public struct PullRequestStacks: Sendable {
     }
 }
 
-/// A stack from one PR's point of view: each level's PRs, bottom first, one PR a level except
-/// where several are stacked on the same one.
+/// A stack seen from one of its PRs: each path from the bottom up to a PR with none on it, one
+/// path unless the stack forks.
 public struct StackLine: Sendable, Equatable {
-    public let levels: [[PullRequestSummary]]
+    public let branches: [[PullRequestSummary]]
     /// The id of the PR it's seen from.
     public let current: String
 
-    public init(levels: [[PullRequestSummary]], current: String) {
-        self.levels = levels
+    public init(branches: [[PullRequestSummary]], current: String) {
+        self.branches = branches
         self.current = current
+    }
+
+    /// How many PRs at the start of a branch the branch before it already has: where it forks.
+    public func sharedLength(of index: Int) -> Int {
+        guard index > 0 else { return 0 }
+        return zip(branches[index - 1], branches[index]).prefix { $0.id == $1.id }.count
     }
 }
 
