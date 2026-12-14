@@ -311,6 +311,8 @@ private final class TabStripItemView: NSView {
     init(isLists: Bool) {
         self.isLists = isLists
         super.init(frame: .zero)
+        // It follows the view's visible rect by itself, and leaves the tooltip's own area alone.
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
         addSubview(titleLabel)
         if isLists {
             icon.image = NSImage(systemSymbolName: "tray.full", accessibilityDescription: nil)
@@ -374,12 +376,6 @@ private final class TabStripItemView: NSView {
             return super.otherMouseUp(with: event)
         }
         onClose()
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        for area in trackingAreas { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }

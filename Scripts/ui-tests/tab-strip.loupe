@@ -10,6 +10,13 @@ expect window has title "Pull Requests"
 expect search missing
 snap strip-lists
 
+# A tab that isn't shown offers its close button only while hovered.
+expect button "Close Tab" missing
+hover text "gazette #272"
+wait until button "Close Tab"
+unhover
+wait until button "Close Tab" missing
+
 press ctrl+tab
 expect window has no title "Pull Requests"
 expect button "Conversation" exists
