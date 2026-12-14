@@ -757,3 +757,7 @@ A reviewer often wants what's changed since a point they pick: a commit they las
 ## Not yet decided
 
 Nothing is pending.
+
+### Code pulled out of a function into a new helper is noted as extracted
+
+A refactor that moves a function's body into new helpers, often split and with its variables renamed, wasn't noted, as only whole definitions removed and added were paired. Now a new named function left unmatched is compared with the code each hunk removed outside any candidate, by 4-grams with plain lower-case names masked so renames don't hide it; when enough of it comes from one place, clearly more than from any other, both ends say "Extracted from" and "Extracted into", and lines carried over unchanged are muted. Glen chose catching renamed and split extractions over only near-verbatim ones. Tried on 119 recent PRs, two kinds of wrong note were found and ruled out: unnamed functions, such as tests' callbacks, look alike once masked, so only named ones count; and masking member names too made any `this.x()`-heavy code match. A new function named like one the removed code defined was moved or rewritten, not extracted.

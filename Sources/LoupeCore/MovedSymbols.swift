@@ -13,6 +13,11 @@ import SwiftTreeSitter
 /// every rival of either end. A tie, or the same body more than once on a side, matches
 /// nothing, as a wrong "moved from" is worse than none. A larger symbol matches first and takes
 /// what's inside it along.
+///
+/// A new function left unmatched can instead have been extracted from code the diff removed
+/// inside a definition it kept. Its tokens are compared with local names masked, as such code is
+/// often split up and its variables renamed on the way, and it's taken from the removed code most
+/// of it came from, when that clearly beats every other.
 public struct MovedSymbols: Sendable {
     public let moves: [SymbolMove]
     private let marks: [String: [MoveMark]]
@@ -25,9 +30,11 @@ public struct MovedSymbols: Sendable {
             self = .none
             return
         }
-        let moves = match(found).map { pair in
-            SymbolMove(from: end(of: found[pair.from], in: files), to: end(of: found[pair.to], in: files), isExact: pair.exact, isInPlace: pair.inPlace, edits: edits(found[pair.from], found[pair.to], in: files))
+        let matched = match(found.candidates)
+        var moves = matched.map { pair in
+            SymbolMove(from: end(of: found.candidates[pair.from], in: files), to: end(of: found.candidates[pair.to], in: files), isExact: pair.exact, isInPlace: pair.inPlace, edits: edits(found.candidates[pair.from], found.candidates[pair.to], in: files))
         }
+        moves += extractions(found, besides: matched, in: files)
         var marks: [String: [MoveMark]] = [:]
         for move in moves {
             marks[move.to.anchor.path, default: []].append(MoveMark(move, side: .right))
@@ -64,6 +71,8 @@ public struct SymbolMove: Sendable, Equatable {
     public let isExact: Bool
     /// Removed and added where they sit beside each other: renamed, not moved.
     public let isInPlace: Bool
+    /// Pulled out of code removed from inside `from`, which the diff kept.
+    public let isExtracted: Bool
     /// The lines on each side the move carried over unchanged; empty when the bodies are too
     /// long to compare line by line.
     public let kept: (old: Set<Int>, new: Set<Int>)
@@ -75,12 +84,22 @@ public struct SymbolMove: Sendable, Equatable {
         self.to = to
         self.isExact = isExact
         self.isInPlace = isInPlace
+        isExtracted = false
         // Body offsets become line numbers on each side.
         kept = (Set(edits.old.map { $0 + from.lines.lowerBound }), Set(edits.new.map { $0 + to.lines.lowerBound }))
     }
 
+    init(extractedFrom from: End, to: End, kept: (old: Set<Int>, new: Set<Int>)) {
+        self.from = from
+        self.to = to
+        isExact = false
+        isInPlace = false
+        isExtracted = true
+        self.kept = kept
+    }
+
     public static func == (lhs: SymbolMove, rhs: SymbolMove) -> Bool {
-        lhs.from == rhs.from && lhs.to == rhs.to && lhs.isExact == rhs.isExact && lhs.isInPlace == rhs.isInPlace && lhs.kept == rhs.kept
+        lhs.from == rhs.from && lhs.to == rhs.to && lhs.isExact == rhs.isExact && lhs.isInPlace == rhs.isInPlace && lhs.isExtracted == rhs.isExtracted && lhs.kept == rhs.kept
     }
 }
 
@@ -112,6 +131,10 @@ public struct MoveMark: Sendable, Equatable {
         if move.isInPlace {
             note = "Renamed \(direction) \(there.name)"
             location = nil
+        } else if move.isExtracted {
+            let preposition = side == .right ? "from" : there.name.isEmpty ? "to" : "into"
+            note = "Extracted \(preposition) " + (there.name.isEmpty ? place : "\(there.name) at \(place)")
+            location = place
         } else {
             let naming = if !move.isRenamed || there.name.isEmpty { "" } else if here.name.isEmpty { " · named \(there.name)" } else { " · renamed \(direction) \(there.name)" }
             note = "Moved \(direction) \(place)" + naming
@@ -141,6 +164,8 @@ private let maximumCandidates = 5_000
 private let maximumPairs = 60_000
 private let maximumComparedLines = 4_000
 private let maximumCutLines = 20
+// The share of a new function's masked 4-grams that must come from one place's removed code.
+private let extractedShare = 0.35
 
 private struct Candidate {
     let file: Int
@@ -152,6 +177,8 @@ private struct Candidate {
     let tokens: Int
     let hash: UInt64
     let grams: Set<UInt64>
+    /// Its 4-grams with local names masked, to find it in code it was extracted from.
+    let looseGrams: Set<UInt64>
     /// On the old side, the new lines its removal sits between, to tell an edit in place.
     let at: ClosedRange<Int>?
     /// Each line's text, whitespace squashed, to find the lines that only moved.
@@ -160,11 +187,24 @@ private struct Candidate {
     let source: [String]
 }
 
-/// Every candidate in the files, or nil when there's too much to match without missing a rival.
-private func candidates(in files: [FileDiff]) -> [Candidate]? {
+private struct Found {
+    let candidates: [Candidate]
+    let sources: [Source]
+}
+
+/// Code a hunk removed outside any candidate, which a new function may have been extracted from.
+private struct Source {
+    let file: Int
+    let code: RemovedCode
+}
+
+/// Every candidate in the files and the removed code between them, or nil when there's too much
+/// to match without missing a rival.
+private func candidates(in files: [FileDiff]) -> Found? {
     let parsed = files.reduce(0) { $0 + $1.hunks.reduce(0) { $0 + $1.lines.count } }
     guard parsed <= maximumParsedLines else { return nil }
     var found: [Candidate] = []
+    var sources: [Source] = []
     for (index, file) in files.enumerated() where !file.isBinary {
         guard let language = SyntaxLanguage(path: file.path), let grammar = Grammar.load(language) else { continue }
         let parser = Parser()
@@ -173,15 +213,17 @@ private func candidates(in files: [FileDiff]) -> [Candidate]? {
         for hunk in file.hunks {
             let context = enclosingLine(of: hunk)
             for side in HunkSide.both(of: hunk) where side.changedCount >= minimumLines {
-                found += side.candidates(parsedBy: parser, context: context, allowsJSX: ["javascript", "jsx", "tsx"].contains(language.rawValue)).map { definition in
-                    Candidate(file: index, side: side.side, group: family + "/" + definition.group, name: definition.name, lines: definition.lines, tokens: definition.tokens, hash: definition.hash, grams: definition.grams, at: definition.at, body: definition.body, source: definition.source)
+                let parsed = side.candidates(parsedBy: parser, context: context, allowsJSX: ["javascript", "jsx", "tsx"].contains(language.rawValue))
+                found += parsed.definitions.map { definition in
+                    Candidate(file: index, side: side.side, group: family + "/" + definition.group, name: definition.name, lines: definition.lines, tokens: definition.tokens, hash: definition.hash, grams: definition.grams, looseGrams: definition.looseGrams, at: definition.at, body: definition.body, source: definition.source)
                 }
+                if let removed = parsed.removed { sources.append(Source(file: index, code: removed)) }
             }
         }
     }
     let removed = found.count { $0.side == .left }
     guard removed <= maximumCandidates, found.count - removed <= maximumCandidates else { return nil }
-    return found
+    return Found(candidates: found, sources: sources)
 }
 
 /// Pairs of removed and added candidates, by index, that are the same symbol.
@@ -291,6 +333,55 @@ private func finish(_ matched: [(from: Int, to: Int, exact: Bool, inPlace: Bool)
     return matched.filter { move in !matched.contains { inside(move.from, $0.from) && inside(move.to, $0.to) } }
 }
 
+/// New functions extracted from code removed inside definitions the diff kept, largest first,
+/// each from the one place most of it came from when that clearly beats every other.
+private func extractions(_ found: Found, besides matched: [(from: Int, to: Int, exact: Bool, inPlace: Bool)], in files: [FileDiff]) -> [SymbolMove] {
+    let candidates = found.candidates
+    var placed = matched.map { candidates[$0.to] }
+    var noted = Set<DiffAnchor>()
+    var moves: [SymbolMove] = []
+    // A helper is extracted under a name; unnamed functions, such as tests' callbacks, are too
+    // alike once local names are masked.
+    let added = candidates.filter { $0.side == .right && $0.group.hasSuffix("/callable") && !$0.name.isEmpty && !$0.looseGrams.isEmpty }
+    var holders: [UInt64: [Int]] = [:]
+    for (index, source) in found.sources.enumerated() {
+        for gram in source.code.grams.keys { holders[gram, default: []].append(index) }
+    }
+    for candidate in added.sorted(by: { $0.tokens > $1.tokens }) {
+        guard !placed.contains(where: { $0.file == candidate.file && $0.lines.overlaps(candidate.lines) }) else { continue }
+        var counts: [Int: Int] = [:]
+        for gram in candidate.looseGrams {
+            for source in holders[gram] ?? [] { counts[source, default: 0] += 1 }
+        }
+        // Code that defined the same name was rewritten or moved, not extracted.
+        let shares = counts.filter { !found.sources[$0.key].code.named.contains { $0.name == candidate.name } }
+            .mapValues { Double($0) / Double(candidate.looseGrams.count) }
+            .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+        guard let best = shares.first?.key, shares[0].value >= extractedShare,
+              shares[0].value - (shares.dropFirst().first?.value ?? 0) >= margin
+        else { continue }
+        let source = found.sources[best]
+        let file = files[source.file]
+        let kept = source.code.kept(by: candidate)
+        // The note goes on the first line it came from: one carried over, or that more than a
+        // stray 4-gram of it starts on.
+        let shared = candidate.looseGrams.compactMap { source.code.grams[$0] }
+        let starts = Dictionary(shared.map { ($0, 1) }, uniquingKeysWith: +).filter { $0.value > 1 }.keys
+        let preferred = (kept.old.union(starts).min().map { [$0] } ?? []) + source.code.lines.map(\.number)
+        guard let line = preferred.first(where: { !noted.contains(DiffAnchor(path: file.path, side: .left, line: $0)) }),
+              let last = (Array(kept.old) + shared + [line]).max()
+        else { continue }
+        let anchor = DiffAnchor(path: file.path, side: .left, line: line)
+        noted.insert(anchor)
+        placed.append(candidate)
+        var shownPath = file.path
+        if case let .renamed(from, _) = file.change { shownPath = from }
+        let from = SymbolMove.End(anchor: anchor, shownPath: shownPath, name: source.code.enclosing(line), lines: line...last)
+        moves.append(SymbolMove(extractedFrom: from, to: end(of: candidate, in: files), kept: kept))
+    }
+    return moves
+}
+
 private func end(of candidate: Candidate, in files: [FileDiff]) -> SymbolMove.End {
     let file = files[candidate.file]
     var shownPath = file.path
@@ -391,22 +482,41 @@ private struct HunkSide {
     /// The definitions on this side the diff nearly all changed, from parsing it alone, led by
     /// the line git names as enclosing it, which puts a hunk inside a class back in it, and for
     /// JSX inside an element, which puts a hunk of attributes back in one. Any parsed with
-    /// errors in it are left out, as a fragment can read as something it isn't.
-    func candidates(parsedBy parser: Parser, context: String?, allowsJSX: Bool) -> [Definition] {
+    /// errors in it are left out, as a fragment can read as something it isn't. On the old side,
+    /// also the code removed outside them.
+    func candidates(parsedBy parser: Parser, context: String?, allowsJSX: Bool) -> (definitions: [Definition], removed: RemovedCode?) {
         let balanced = code.balanced
         let text = balanced.text + balanced.trailer
-        var parses = [definitions(in: text, rowOffset: 0, parsedBy: parser)]
-        if let context { parses.append(definitions(in: context + "\n" + text, rowOffset: 1, parsedBy: parser)) }
-        if allowsJSX { parses.append(definitions(in: "<_\n" + text + "\n/>", rowOffset: 1, parsedBy: parser)) }
+        var parses = [parse(text, rowOffset: 0, parsedBy: parser)]
+        if let context { parses.append(parse(context + "\n" + text, rowOffset: 1, parsedBy: parser)) }
+        if allowsJSX { parses.append(parse("<_\n" + text + "\n/>", rowOffset: 1, parsedBy: parser)) }
         var found: [Definition] = []
-        for definition in parses.joined() where !definition.hasError && !found.contains(where: { $0.lines == definition.lines }) {
+        for definition in parses.flatMap(\.definitions) where !definition.hasError && !found.contains(where: { $0.lines == definition.lines }) {
             found.append(definition)
         }
-        return found
+        guard side == .left else { return (found, nil) }
+        let named = parses.flatMap(\.named).map { named in
+            (lines: lines[max(named.rows.lowerBound, 0)].number...lines[min(named.rows.upperBound, lines.count - 1)].number, name: named.name)
+        }
+        return (found, removedCode(tokens: parses[0].tokens, outside: found.map(\.lines), named: named))
     }
 
-    private func definitions(in text: String, rowOffset: Int, parsedBy parser: Parser) -> [Definition] {
-        guard let tree = parser.parse(text), let root = tree.rootNode else { return [] }
+    /// The tokens of lines removed outside `definitions`, with the definitions around them.
+    private func removedCode(tokens: [Token], outside definitions: [ClosedRange<Int>], named: [(lines: ClosedRange<Int>, name: String)]) -> RemovedCode? {
+        let rows = Set(lines.indices.filter { row in lines[row].changed && !definitions.contains { $0.contains(lines[row].number) } })
+        let stream = tokens.filter { rows.contains($0.row) }
+        guard stream.count >= minimumTokens else { return nil }
+        var grams: [UInt64: Int] = [:]
+        for index in 0..<(stream.count - 3) {
+            let gram = stream[index..<(index + 4)].reduce(0xCBF2_9CE4_8422_2325) { ($0 ^ $1.loose) &* 0x100_0000_01B3 }
+            if grams[gram] == nil { grams[gram] = lines[stream[index].row].number }
+        }
+        let removed = rows.sorted().map { (number: lines[$0].number, body: lines[$0].text.split(whereSeparator: \.isWhitespace).joined(separator: " ")) }
+        return RemovedCode(lines: removed, grams: grams, named: named)
+    }
+
+    private func parse(_ text: String, rowOffset: Int, parsedBy parser: Parser) -> (definitions: [Definition], tokens: [Token], named: [(rows: ClosedRange<Int>, name: String)]) {
+        guard let tree = parser.parse(text), let root = tree.rootNode else { return ([], [], []) }
         let source = text as NSString
         var tokens: [Token] = []
         var nodes: [(node: Node, group: String)] = []
@@ -420,16 +530,24 @@ private struct HunkSide {
             if !isToken, cursor.goToFirstChild() { continue }
             if !isComment, node.range.length > 0 {
                 let value = source.substring(with: node.range).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !value.isEmpty { tokens.append(Token(value, row: Int(node.pointRange.lowerBound.row) - rowOffset, location: node.range.location)) }
+                // A local name may be renamed when code is extracted, so it's masked for that.
+                let isLocal = type == "identifier" && value.first.map { $0.isLowercase || $0 == "_" } == true
+                if !value.isEmpty { tokens.append(Token(value, row: Int(node.pointRange.lowerBound.row) - rowOffset, location: node.range.location, isLocal: isLocal)) }
             }
             while !cursor.gotoNextSibling() {
                 guard cursor.gotoParent() else { break walk }
             }
         }
         let wordRows = Set(tokens.filter(\.isWord).map(\.row))
-        return nodes.compactMap { node, group in
+        let definitions = nodes.compactMap { node, group in
             definition(node, group: group, tokens: tokens, wordRows: wordRows, rowOffset: rowOffset, source: source)
         }
+        let named = nodes.compactMap { node, _ -> (rows: ClosedRange<Int>, name: String)? in
+            let (first, last) = (Int(node.pointRange.lowerBound.row) - rowOffset, Int(node.pointRange.upperBound.row) - rowOffset)
+            guard last >= 0, first < lines.count, let name = definitionName(node, in: source), !name.isEmpty else { return nil }
+            return (first...last, name)
+        }
+        return (definitions, tokens, named)
     }
 
     private func definition(_ node: Node, group: String, tokens: [Token], wordRows: Set<Int>, rowOffset: Int, source: NSString) -> Definition? {
@@ -450,13 +568,16 @@ private struct HunkSide {
         let masked = name.isEmpty ? [] : Set([name, "\"\(name)\"", "'\(name)'", "`\(name)`"].map(fnv))
         let stream = tokens[start..<stop].map { masked.contains($0.hash) ? nameMark : $0.hash }
         var grams = Set<UInt64>()
+        var looseGrams = Set<UInt64>()
+        let loose = tokens[start..<stop].map(\.loose)
         for index in 0..<(stream.count - 3) {
             grams.insert(stream[index..<(index + 4)].reduce(0xCBF2_9CE4_8422_2325) { ($0 ^ $1) &* 0x100_0000_01B3 })
+            looseGrams.insert(loose[index..<(index + 4)].reduce(0xCBF2_9CE4_8422_2325) { ($0 ^ $1) &* 0x100_0000_01B3 })
         }
         let at = side == .left ? (lines[first].nextNew - 1)...lines[last].nextNew : nil
         let source = lines[first...last].map(\.text)
         let body = source.map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
-        return Definition(group: group, name: name, lines: lines[first].number...lines[last].number, tokens: stream.count, hash: stream.reduce(0xCBF2_9CE4_8422_2325) { ($0 ^ $1) &* 0x100_0000_01B3 }, grams: grams, at: at, body: body, source: source, hasError: node.hasError)
+        return Definition(group: group, name: name, lines: lines[first].number...lines[last].number, tokens: stream.count, hash: stream.reduce(0xCBF2_9CE4_8422_2325) { ($0 ^ $1) &* 0x100_0000_01B3 }, grams: grams, looseGrams: looseGrams, at: at, body: body, source: source, hasError: node.hasError)
     }
 }
 
@@ -467,10 +588,42 @@ private struct Definition {
     let tokens: Int
     let hash: UInt64
     let grams: Set<UInt64>
+    let looseGrams: Set<UInt64>
     let at: ClosedRange<Int>?
     let body: [String]
     let source: [String]
     let hasError: Bool
+}
+
+/// Lines a hunk removed outside any candidate, as code extracted into a new function may be.
+private struct RemovedCode {
+    /// Each line's number and its text, whitespace squashed.
+    let lines: [(number: Int, body: String)]
+    /// Its 4-grams with local names masked, and the line each first starts on.
+    let grams: [UInt64: Int]
+    /// The definitions on the old side around it, with the lines they span.
+    let named: [(lines: ClosedRange<Int>, name: String)]
+
+    /// The name of the innermost definition around `line`, or empty if none is known.
+    func enclosing(_ line: Int) -> String {
+        named.filter { $0.lines.contains(line) }.min { $0.lines.count < $1.lines.count }?.name ?? ""
+    }
+
+    /// The lines with code that `candidate` carried over unchanged, here and in it.
+    func kept(by candidate: Candidate) -> (old: Set<Int>, new: Set<Int>) {
+        func hasCode(_ text: String) -> Bool { text.contains { $0.isLetter || $0.isNumber } }
+        let old = lines.filter { hasCode($0.body) }
+        let new = candidate.body.indices.filter { hasCode(candidate.body[$0]) }
+        var keptOld = Set(old.map(\.number))
+        var keptNew = Set(new.map { $0 + candidate.lines.lowerBound })
+        for change in new.map({ candidate.body[$0] }).difference(from: old.map(\.body)) {
+            switch change {
+            case .remove(let offset, _, _): keptOld.remove(old[offset].number)
+            case .insert(let offset, _, _): keptNew.remove(new[offset] + candidate.lines.lowerBound)
+            }
+        }
+        return (keptOld, keptNew)
+    }
 }
 
 private struct Token {
@@ -479,9 +632,12 @@ private struct Token {
     let location: Int
     /// A name, keyword or number, which makes its line one with code.
     let isWord: Bool
+    /// Its hash with a local name masked.
+    let loose: UInt64
 
-    init(_ value: String, row: Int, location: Int) {
+    init(_ value: String, row: Int, location: Int, isLocal: Bool) {
         hash = fnv(value)
+        loose = isLocal ? nameMark : hash
         self.row = row
         self.location = location
         isWord = value.unicodeScalars.first.map { CharacterSet.alphanumerics.contains($0) || $0 == "_" } ?? false

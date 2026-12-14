@@ -193,6 +193,29 @@ struct MovedSymbolsTests {
         #expect(inline.kept.isSuperset(of: [50, 51, 52, 56, 57]))
     }
 
+    @Test func aHelperExtractedFromAFunctionSaysWhereItCameFromAndMutesWhatItCarriedOver() throws {
+        let files = Diff(parsing: modified("server.go", oldStart: 1, newStart: 1, extractedName(oldHelper: []))).files
+        let marks = MovedSymbols(files: files).marks(in: "server.go")
+
+        #expect(marks.map(\.note).sorted() == ["Extracted from Handle at line 4", "Extracted into nameOf at line 13"])
+        #expect(marks.first { $0.side == .right }?.line == 13)
+        #expect(marks.first { $0.side == .left }?.target == DiffAnchor(path: "server.go", side: .right, line: 13))
+
+        // Lines carried over as they were are muted at both ends; the rest kept their colour.
+        let rendered = RenderedDiff(file: try #require(files.only), moves: marks)
+        #expect(rows(of: rendered, containing: "if len(name) > 64").map(\.moved) == [true, true])
+        #expect(rows(of: rendered, containing: "errors.New(\"a name is needed\")").map(\.moved) == [false])
+        #expect(rows(of: rendered, containing: "name, err := nameOf(r)").map(\.moved) == [false])
+    }
+
+    @Test func aFunctionRewrittenUnderTheNameOfOneTheDiffRemovedIsntCalledExtracted() throws {
+        let files = Diff(parsing: modified("server.go", oldStart: 1, newStart: 1, extractedName(oldHelper: [
+            "-",
+            "-func nameOf(r *http.Request) string { return r.URL.Query().Get(\"name\") }",
+        ]))).files
+        #expect(MovedSymbols(files: files).moves.isEmpty)
+    }
+
     @Test func aBodyAddedTwiceOrRemovedTwiceMatchesNothing() throws {
         let twoCopies = MovedSymbols(files: Diff(parsing: deleted("report.go", "package report\n\n" + summarize()) + added("a.go", "package report\n\n" + summarize()) + added("b.go", "package report\n\n" + summarize())).files)
         #expect(twoCopies.moves.isEmpty)
@@ -328,4 +351,41 @@ private func click(_ needle: String, in view: DiffTextView) throws {
 private extension Array {
     /// The one element, or nil when there are none or several.
     var only: Element? { count == 1 ? first : nil }
+}
+
+/// Validation pulled out of a handler into `nameOf`, its request renamed and its errors returned,
+/// with `oldHelper` removed lines after the handler.
+private func extractedName(oldHelper: [String]) -> String {
+    ([
+        " package server",
+        " ",
+        " func Handle(w http.ResponseWriter, r *http.Request) {",
+        "-\tname := r.URL.Query().Get(\"name\")",
+        "-\tif name == \"\" {",
+        "-\t\thttp.Error(w, \"a name is needed\", http.StatusBadRequest)",
+        "-\t\treturn",
+        "-\t}",
+        "-\tif len(name) > 64 {",
+        "-\t\thttp.Error(w, \"the name is too long\", http.StatusBadRequest)",
+        "+\tname, err := nameOf(r)",
+        "+\tif err != nil {",
+        "+\t\thttp.Error(w, err.Error(), http.StatusBadRequest)",
+        " \t\treturn",
+        " \t}",
+        " \tfmt.Fprintf(w, \"Hello, %s\", name)",
+        " }",
+    ] + oldHelper + [
+        "+",
+        "+// nameOf reads the name to greet, which must be short.",
+        "+func nameOf(req *http.Request) (string, error) {",
+        "+\tname := req.URL.Query().Get(\"name\")",
+        "+\tif name == \"\" {",
+        "+\t\treturn \"\", errors.New(\"a name is needed\")",
+        "+\t}",
+        "+\tif len(name) > 64 {",
+        "+\t\treturn \"\", errors.New(\"the name is too long\")",
+        "+\t}",
+        "+\treturn name, nil",
+        "+}",
+    ]).joined(separator: "\n")
 }
