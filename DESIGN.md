@@ -769,3 +769,7 @@ Branches stacked on the same PR (possible only through branch chains, as GitHub'
 ### "Open in" asks first when another worktree has the PR's branch
 
 git won't check a branch out in two worktrees, so "Open in" would fail with git's error when the PR's branch (its own name or `pr-<N>`) was in another worktree. It now asks in a sheet showing each one's folder, branch and state: open that worktree in the editor, or remove it and check the branch out in the checkout as usual. Moving is offered only when both are clean (no uncommitted changes, untracked files or operation under way), as git removes only a clean worktree and Loupe switches only a clean checkout; nothing is forced. The sheet says removing deletes the folder, ignored files included, since `git worktree remove` does so silently; the branch and its commits are kept. Opening a clean worktree first brings its branch up to the PR's head as the checkout's would be; one with changes is opened as it is, and the alert says so.
+
+### A diff that couldn't be produced says so in the sidebar too
+
+A PR opens on its conversation, which covers the pane where a failed diff says why and offers Try Again. With no files in the sidebar either, the failure was invisible and the reader couldn't reach Try Again. So the sidebar shows the error and Try Again where the commit picker and files would be, and the failure is logged.

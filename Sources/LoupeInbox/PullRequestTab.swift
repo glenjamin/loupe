@@ -1819,6 +1819,7 @@ public final class PullRequestTab: Identifiable {
             await findMoves()
             await findDependencies()
         } catch {
+            log("Couldn't produce the diff of \(title): \(error)")
             phase = .failed(error.localizedDescription)
         }
     }

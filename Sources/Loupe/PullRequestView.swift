@@ -135,6 +135,29 @@ struct NoCheckoutRow: View {
     }
 }
 
+/// Where the commit picker and files would be, why the diff couldn't be produced, as the
+/// conversation can cover the pane that says so.
+struct DiffFailedRow: View {
+    let tab: PullRequestTab
+    let message: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Couldn't produce the diff", systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.secondary)
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(6)
+                .textSelection(.enabled)
+            Button("Try Again") { Task { await tab.retry() } }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+    }
+}
+
 /// The ways to get a checkout of a repo that has none: cloning it, the prominent choice where
 /// there's somewhere to clone it, or locating one by hand. A clone underway shows git's progress
 /// and can be cancelled; one that failed says why.
@@ -242,7 +265,8 @@ struct ReviewSidebar: View {
             case .noCheckout:
                 NoCheckoutRow(tab: tab)
                 Spacer(minLength: 0)
-            case .failed:
+            case let .failed(message):
+                DiffFailedRow(tab: tab, message: message)
                 Spacer(minLength: 0)
             }
         }

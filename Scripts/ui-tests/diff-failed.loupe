@@ -1,0 +1,7 @@
+# A PR whose diff can't be produced says why in the sidebar, where its files would be, as the conversation it opens on covers the pane: gazette #257's branch isn't in the fixture checkout.
+wait settled
+open tamarinworks/gazette#257
+wait settled timeout 30s
+expect text "Couldn't produce the diff"
+expect button "Try Again"
+snap diff-failed
