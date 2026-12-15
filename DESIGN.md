@@ -773,3 +773,7 @@ git won't check a branch out in two worktrees, so "Open in" would fail with git'
 ### A diff that couldn't be produced says so in the sidebar too
 
 A PR opens on its conversation, which covers the pane where a failed diff says why and offers Try Again. With no files in the sidebar either, the failure was invisible and the reader couldn't reach Try Again. So the sidebar shows the error and Try Again where the commit picker and files would be, and the failure is logged.
+
+### A PR whose base moved reloads on coming back to it
+
+When the branch a PR is stacked on is rebased, or the PR is retargeted, its changes change with no commit of its own, so the new-commits check didn't see it and the diff stayed as it was. A moved `baseRefOid` or `baseRefName` now reloads the diff when the viewer comes back to the tab, as new commits do, chosen by Glen over a banner. While the tab is being read it isn't offered, since the reader's own commits haven't changed. `baseRefOid` stays where the base was when the head was last pushed, rather than following the base branch, so a busy base like master doesn't cause reloads.

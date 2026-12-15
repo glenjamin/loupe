@@ -400,15 +400,16 @@ public final class PullRequestTab: Identifiable {
         let task = Task {
             await check()
             catchingUp = nil
-            if hasNewCommits { await retry() } else { await catchUpThreads() }
+            if hasNewCommits || hasMovedBase { await retry() } else { await catchUpThreads() }
         }
         catchingUp = task
         return task
     }
 
-    /// Whether new commits wait for a reload that coming back to the tab can make at once.
+    /// Whether new commits, or a moved base, wait for a reload that coming back to the tab can
+    /// make at once.
     var reloadsOnReturn: Bool {
-        hasNewCommits && !isWritingOnLine
+        (hasNewCommits || hasMovedBase) && !isWritingOnLine
     }
 
     /// Keeps the diff as it is and stops offering the new commits, until more are pushed. Its
@@ -1628,6 +1629,14 @@ public final class PullRequestTab: Identifiable {
     private var hasNewCommits: Bool {
         guard let seen else { return false }
         return pullRequest.headRefOid != seen.headRefOid
+    }
+
+    /// Whether the PR's base has moved since its diff was produced, as when the branch it's
+    /// stacked on is rebased or it's retargeted, which changes its changes without a commit of
+    /// its own. Not offered while the diff is read, but reloaded on coming back to it.
+    private var hasMovedBase: Bool {
+        guard let seen else { return false }
+        return pullRequest.baseRefOid != seen.baseRefOid || pullRequest.baseRefName != seen.baseRefName
     }
 
     /// Whether a comment with something typed, or on its way, is open on a line of the diff,

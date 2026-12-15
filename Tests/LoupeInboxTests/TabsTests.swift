@@ -1119,6 +1119,30 @@ struct TabsTests {
         #expect(tab.pendingChange == nil)
     }
 
+    @Test func aBaseMovedUnderTheDiffIsReloadedOnComingBackWithoutBeingOffered() async throws {
+        let repo = try await FakeRepository()
+        let app = try await App()
+        let (pullRequest, tab, first) = try await app.openDiffed(in: repo)
+        // The branch it's on is rebased, as when a PR it's stacked on moves on; its own commits don't change.
+        try await repo.switchTo("main")
+        let moved = try await repo.commit(["README": "An app, rebased.\n"], message: "Move the base")
+        try await repo.push()
+        // Fetched already, as a tab on the PR below would have.
+        try await repo.git(["fetch", "--quiet", "origin"], in: repo.checkout)
+        try await app.github.edit(pullRequest.id) { $0.baseRefOid = moved }
+        _ = await app.tabs.watchForChanges()
+        #expect(app.tabs.lists.pullRequest(id: pullRequest.id)?.baseRefOid == moved)
+        #expect(tab.pendingChange == nil, "no banner while it's read")
+        #expect(tab.ready?.base != moved)
+        app.tabs.select(nil)
+
+        app.tabs.select(pullRequest.id)
+
+        try await until { tab.ready?.base == moved }
+        #expect(tab.ready?.headOid == first)
+        #expect(tab.pendingChange == nil)
+    }
+
     @Test func newCommitsFoundByCheckingATabAsItsShownAreReloadedRatherThanOffered() async throws {
         let repo = try await FakeRepository()
         let app = try await App()
