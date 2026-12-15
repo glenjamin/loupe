@@ -125,9 +125,12 @@ struct MergeFirstLabel: View {
     }
 }
 
-/// Lets the snapshot run find the stack bar's other PRs to click.
+/// Lets the snapshot run find the stack bar's other PRs to click. Clicks pass through it to
+/// the button it sits behind.
 struct StackEntryMarker: NSViewRepresentable {
-    final class Marker: NSView {}
+    final class Marker: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
 
     func makeNSView(context: Context) -> Marker { Marker() }
     func updateNSView(_ view: Marker, context: Context) {}
