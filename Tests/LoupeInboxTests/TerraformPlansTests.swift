@@ -162,7 +162,7 @@ struct TerraformPlansTests {
         await circleCI.add(planJob(2, "quiet", outcome: "succeeded", stdout: "Terraform has been successfully initialized!\r\n\r\nNo changes. Your infrastructure matches the configuration.\r\n"))
         let plans = TerraformPlans(client: client(circleCI))
         await plans.show(tab.terraformPlans)
-        #expect(plans.listed(tab.terraformPlans).map(\.name) == ["edge", "busy", "broken", "quiet"], "envs without changes are listed last")
+        #expect(plans.listed(tab.terraformPlans).map(\.name) == ["broken", "busy", "edge", "quiet"], "by name, with envs without changes last")
         #expect(await !circleCI.requests.contains { $0.hasSuffix("/job/9003") }, "nothing read of the busy env until it's chosen")
         #expect(await !circleCI.requests.contains { $0.hasSuffix("/job/9002") }, "nor of the quiet one")
         await plans.select("busy")
@@ -218,11 +218,11 @@ struct TerraformPlansTests {
         await circleCI.add(planJob(2, "quiet", outcome: "succeeded", stdout: "No changes. Your infrastructure matches the configuration.\r\n"))
         let plans = TerraformPlans(client: client(circleCI))
         #expect(plans.summary(of: tab.terraformPlans).counts == .zero)
-        #expect(plans.listed(tab.terraformPlans).map(\.name) == ["quiet", "prod-platform", "stage-platform", "edge"])
+        #expect(plans.listed(tab.terraformPlans).map(\.name) == ["edge", "prod-platform", "quiet", "stage-platform"])
 
         // Once read, an env whose plan has no changes moves to the bottom of the list.
         await plans.show(tab.terraformPlans)
-        #expect(plans.listed(tab.terraformPlans).map(\.name) == ["prod-platform", "stage-platform", "edge", "quiet"])
+        #expect(plans.listed(tab.terraformPlans).map(\.name) == ["edge", "prod-platform", "stage-platform", "quiet"])
         let prod = try #require(tab.terraformPlans.first { $0.name == "prod-platform" })
         #expect(plans.counts(of: prod) == TerraformPlanCounts(add: 8, change: 1, destroy: 1))
         let summary = plans.summary(of: tab.terraformPlans)
