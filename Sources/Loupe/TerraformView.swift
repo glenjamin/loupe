@@ -139,7 +139,7 @@ struct TerraformPane: View {
 
     private var envList: some View {
         List(selection: Binding(get: { plans.selectedId }, set: { id in Task { await plans.select(id) } })) {
-            ForEach(checks) { check in
+            ForEach(plans.listed(checks)) { check in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: check.name)
                         .lineLimit(1)

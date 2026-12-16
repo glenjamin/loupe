@@ -55,6 +55,13 @@ public final class TerraformPlans {
         return plan.counts
     }
 
+    /// `checks` in the order the pane lists them: GitHub's, but with the envs known to have no
+    /// changes last, so those with something to review come first.
+    public func listed(_ checks: [TerraformPlanCheck]) -> [TerraformPlanCheck] {
+        let unchanged = checks.filter { counts(of: $0)?.hasChanges == false }
+        return checks.filter { counts(of: $0)?.hasChanges != false } + unchanged
+    }
+
     /// The plans of `checks` taken together, with the counts of those whose checks give none
     /// once their plans are read.
     public func summary(of checks: [TerraformPlanCheck]) -> TerraformPlansSummary {

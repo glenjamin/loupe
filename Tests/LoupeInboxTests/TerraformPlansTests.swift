@@ -162,6 +162,7 @@ struct TerraformPlansTests {
         await circleCI.add(planJob(2, "quiet", outcome: "succeeded", stdout: "Terraform has been successfully initialized!\r\n\r\nNo changes. Your infrastructure matches the configuration.\r\n"))
         let plans = TerraformPlans(client: client(circleCI))
         await plans.show(tab.terraformPlans)
+        #expect(plans.listed(tab.terraformPlans).map(\.name) == ["edge", "busy", "broken", "quiet"], "envs without changes are listed last")
         #expect(await !circleCI.requests.contains { $0.hasSuffix("/job/9003") }, "nothing read of the busy env until it's chosen")
         #expect(await !circleCI.requests.contains { $0.hasSuffix("/job/9002") }, "nor of the quiet one")
         await plans.select("busy")
@@ -201,6 +202,7 @@ struct TerraformPlansTests {
         let pullRequest = try #require(app.mine.first { $0.repository == "tamarinworks/bedrock" && $0.number == 2193 })
         try await app.github.setChecks(of: pullRequest.id, state: "PENDING", [
             .status("ci/circleci: format", "SUCCESS", description: "Your tests passed on CircleCI!", url: job(0)),
+            .status("ci/circleci: plan-quiet", "SUCCESS", description: "Your tests passed on CircleCI!", url: job(2)),
             .status("ci/circleci: plan-prod-platform", "SUCCESS", description: "Your tests passed on CircleCI!", url: "https://circleci.com/gh/tamarinworks/bedrock/5101"),
             .status("ci/circleci: plan-stage-platform", "PENDING", description: "CircleCI is running your tests", url: "https://circleci.com/gh/tamarinworks/bedrock/5102"),
             .status("ci/circleci: plan-edge", "FAILURE", description: "Your tests failed on CircleCI", url: job(4)),
@@ -210,17 +212,22 @@ struct TerraformPlansTests {
         let tab = try #require(app.tabs.tab(id: pullRequest.id))
 
         // Their words say nothing of the plan, so a planned env's counts wait for its plan.
-        #expect(tab.terraformPlans.map(\.name) == ["prod-platform", "stage-platform", "edge"])
-        #expect(tab.terraformPlans.map(\.state) == [.planned(nil), .planning, .failed(nil)])
-        let plans = TerraformPlans(client: client(FakeCircleCI.fixture()))
+        #expect(tab.terraformPlans.map(\.name) == ["quiet", "prod-platform", "stage-platform", "edge"])
+        #expect(tab.terraformPlans.map(\.state) == [.planned(nil), .planned(nil), .planning, .failed(nil)])
+        let circleCI = FakeCircleCI.fixture()
+        await circleCI.add(planJob(2, "quiet", outcome: "succeeded", stdout: "No changes. Your infrastructure matches the configuration.\r\n"))
+        let plans = TerraformPlans(client: client(circleCI))
         #expect(plans.summary(of: tab.terraformPlans).counts == .zero)
+        #expect(plans.listed(tab.terraformPlans).map(\.name) == ["quiet", "prod-platform", "stage-platform", "edge"])
 
+        // Once read, an env whose plan has no changes moves to the bottom of the list.
         await plans.show(tab.terraformPlans)
-        let prod = try #require(tab.terraformPlans.first)
+        #expect(plans.listed(tab.terraformPlans).map(\.name) == ["prod-platform", "stage-platform", "edge", "quiet"])
+        let prod = try #require(tab.terraformPlans.first { $0.name == "prod-platform" })
         #expect(plans.counts(of: prod) == TerraformPlanCounts(add: 8, change: 1, destroy: 1))
         let summary = plans.summary(of: tab.terraformPlans)
         #expect(summary.counts == TerraformPlanCounts(add: 8, change: 1, destroy: 1))
-        #expect(summary.planned == 1 && summary.planning == 1 && summary.failed == 1)
+        #expect(summary.planned == 2 && summary.planning == 1 && summary.failed == 1)
     }
 
     @Test func aPendingPlanSaysWhenItStartedAndWhetherItsPlanningYet() {
