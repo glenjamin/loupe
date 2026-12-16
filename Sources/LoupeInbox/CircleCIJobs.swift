@@ -160,11 +160,19 @@ public struct CircleCIJobs: Sendable {
     }
 
     private func get(_ path: String, query: [URLQueryItem] = []) async throws(Failure) -> Data {
-        guard let current = await token.current() else { throw .signedOut }
+        guard var current = await token.current() else { throw .signedOut }
         var (data, response) = try await send(path, query: query, token: current)
         if [401, 403].contains(response.statusCode) {
             guard let renewed = await token.renewed(after: current), renewed != current else { throw .refused }
-            (data, response) = try await send(path, query: query, token: renewed)
+            current = renewed
+            (data, response) = try await send(path, query: query, token: current)
+        }
+        // Rate limited: waits as long as CircleCI asks, a few times, before giving up.
+        var waits = 0
+        while response.statusCode == 429, waits < rateLimitWaits, !Task.isCancelled {
+            waits += 1
+            try? await Task.sleep(for: .seconds(retryDelay(after: response)))
+            (data, response) = try await send(path, query: query, token: current)
         }
         switch response.statusCode {
         case 200...299: return data
@@ -358,4 +366,13 @@ private extension JSONDecoder {
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return decoder
     }()
+}
+
+/// How many times a rate-limited request waits and asks again.
+private let rateLimitWaits = 3
+
+/// How long CircleCI's `Retry-After` asks a rate-limited request to wait, within reason.
+private func retryDelay(after response: HTTPURLResponse) -> Double {
+    let asked = response.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init) ?? 2
+    return min(max(asked, 0), 30)
 }

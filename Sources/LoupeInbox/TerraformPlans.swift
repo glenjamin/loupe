@@ -118,18 +118,25 @@ public final class TerraformPlans {
     }
 
     /// Lists the envs `checks` report, keeping the one chosen if it's still among them, and
-    /// reads the plan of every env with changes whose job is new, all at once, each shown as it
+    /// reads the plan of every env that may have changes whose job is new, a few at a time in
+    /// the order they're listed so as to stay within CircleCI's rate limit, each shown as it
     /// arrives. An env whose check says it has no changes is read once it's chosen, as CI may
     /// plan every env on every PR.
     public func show(_ checks: [TerraformPlanCheck]) async {
         self.checks = checks
         if selected == nil { selectedId = nil }
+        var queue = listed(checks).filter { $0.counts?.hasChanges != false || $0.id == selectedId }[...]
         await withTaskGroup(of: Void.self) { group in
-            for check in checks where check.counts?.hasChanges != false || check.id == selectedId {
+            for check in queue.prefix(Self.concurrentReads) { group.addTask { await self.load(check) } }
+            queue = queue.dropFirst(Self.concurrentReads)
+            while await group.next() != nil, let check = queue.popFirst() {
                 group.addTask { await self.load(check) }
             }
         }
     }
+
+    /// How many plans are read at once.
+    public static let concurrentReads = 4
 
     /// Whether the plan is being read again, while what was read before stays shown.
     public func isRefreshing(_ check: TerraformPlanCheck) -> Bool {

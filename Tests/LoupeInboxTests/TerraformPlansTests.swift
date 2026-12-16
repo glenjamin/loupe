@@ -230,6 +230,33 @@ struct TerraformPlansTests {
         #expect(summary.planned == 2 && summary.planning == 1 && summary.failed == 1)
     }
 
+    @Test func manyEnvsAreReadAFewAtATimeAndWaitOutCircleCIsRateLimit() async throws {
+        let circleCI = FakeCircleCI()
+        var contexts: [CheckContext] = []
+        for number in 1...9 {
+            await circleCI.add(planJob(number, "env\(number)", outcome: "succeeded", stdout: "No changes. Your infrastructure matches the configuration.\r\n"))
+            contexts.append(CheckContext(name: "ci/circleci: plan-env\(number)", status: .success, description: "Your tests passed on CircleCI!", url: job(number)))
+        }
+        await circleCI.limitRate(for: 3)
+        let gauge = InFlight()
+        let plans = TerraformPlans(client: CircleCIJobs(token: FakeCircleCI.token) { request in
+            await gauge.enter()
+            try await Task.sleep(for: .milliseconds(20))
+            let answer = try await circleCI.send(request)
+            await gauge.leave()
+            return answer
+        })
+
+        await plans.show(contexts.terraformPlans)
+        for check in contexts.terraformPlans {
+            guard case .loaded(.planned)? = plans.plan(of: check) else {
+                Issue.record("expected \(check.name)'s plan read, got \(String(describing: plans.plan(of: check)))")
+                return
+            }
+        }
+        #expect(await gauge.peak <= TerraformPlans.concurrentReads)
+    }
+
     @Test func aPendingPlanSaysWhenItStartedAndWhetherItsPlanningYet() {
         let london = TimeZone(identifier: "Europe/London")!
         let locale = Locale(identifier: "en_GB")
@@ -287,3 +314,18 @@ private let erroredLog = """
 \u{1B}[31m│\u{1B}[0m \u{1B}[0mAn argument named "acceleration" is not expected here.\r
 \u{1B}[31m╵\u{1B}[0m\u{1B}[0m\r
 """
+
+/// The most requests under way at once.
+private actor InFlight {
+    private var now = 0
+    private(set) var peak = 0
+
+    func enter() {
+        now += 1
+        peak = max(peak, now)
+    }
+
+    func leave() {
+        now -= 1
+    }
+}

@@ -84,6 +84,8 @@ public actor FakeCircleCI {
     private var jobs: [Job]
     /// Each path asked for, with its query, in order.
     public private(set) var requests: [String] = []
+    /// How many more requests to answer as rate limited.
+    private var rateLimited = 0
     /// How many jobs a page of a workflow's lists.
     private let pageSize: Int
 
@@ -96,6 +98,11 @@ public actor FakeCircleCI {
     /// `tamarinworks/bedrock#2193` in `probe/pr-status.json`.
     public static func fixture() -> FakeCircleCI {
         FakeCircleCI(jobs: fixtureJobs + terraformJobs)
+    }
+
+    /// Answers the next `count` requests as over CircleCI's rate limit, asking for no wait.
+    public func limitRate(for count: Int) {
+        rateLimited = count
     }
 
     /// Adds `job`, or replaces the one with its id, as when it moves on.
@@ -111,6 +118,11 @@ public actor FakeCircleCI {
         requests.append(url.query().map { "\(url.path())?\($0)" } ?? url.path())
         guard request.value(forHTTPHeaderField: "Authorization") == "Bearer \(Self.token)" else {
             return json(["message": "Invalid token provided."], url, status: 401)
+        }
+        if rateLimited > 0 {
+            rateLimited -= 1
+            let response = HTTPURLResponse(url: url, statusCode: 429, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json", "Retry-After": "0"])!
+            return (try JSONSerialization.data(withJSONObject: ["message": "API rate limit exceeded"]), response)
         }
         let parts = url.pathComponents.filter { $0 != "/" }
         let query = Dictionary(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.map { ($0.name, $0.value ?? "") } ?? []) { $1 }
