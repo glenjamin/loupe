@@ -47,6 +47,20 @@ public final class TerraformPlans {
         plans[check.key]
     }
 
+    /// What the plan adds, changes and destroys: as its check says, or as its plan says once
+    /// read when the check doesn't.
+    public func counts(of check: TerraformPlanCheck) -> TerraformPlanCounts? {
+        if let counts = check.counts { return counts }
+        guard case .planned = check.state, case let .loaded(.planned(plan))? = plans[check.key] else { return nil }
+        return plan.counts
+    }
+
+    /// The plans of `checks` taken together, with the counts of those whose checks give none
+    /// once their plans are read.
+    public func summary(of checks: [TerraformPlanCheck]) -> TerraformPlansSummary {
+        TerraformPlansSummary(checks, counts: counts(of:))
+    }
+
     /// When a run still planning was queued and started planning, once read.
     public func times(of check: TerraformPlanCheck) -> TerraformRunTimes? {
         times[check.key]

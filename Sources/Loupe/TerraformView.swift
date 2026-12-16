@@ -15,7 +15,7 @@ struct TerraformRow: View {
 
     var body: some View {
         let isShown = tab.shownSection == .terraform
-        let summary = TerraformPlansSummary(tab.terraformPlans)
+        let summary = TerraformPages.plans(for: tab).summary(of: tab.terraformPlans)
         Button { tab.showTerraform() } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Label("Terraform", systemImage: Self.symbol)
@@ -122,7 +122,7 @@ struct TerraformPane: View {
                 .foregroundStyle(.secondary)
             Text("Terraform")
                 .font(.headline)
-            SummaryText(summary: TerraformPlansSummary(checks), isOnAccent: false)
+            SummaryText(summary: plans.summary(of: checks), isOnAccent: false)
                 .lineLimit(1)
             Spacer(minLength: 8)
             if let check = plans.selected {
@@ -144,7 +144,7 @@ struct TerraformPane: View {
                     Text(verbatim: check.name)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    EnvState(check: check)
+                    EnvState(check: check, counts: plans.counts(of: check))
                         .font(.caption)
                 }
                 .padding(.vertical, 2)
@@ -170,18 +170,19 @@ struct TerraformPane: View {
     }
 }
 
-/// What an env's check says of its plan, under its name in the list.
+/// What an env's check, or its plan once read, says of it, under its name in the list.
 private struct EnvState: View {
     let check: TerraformPlanCheck
+    let counts: TerraformPlanCounts?
 
     var body: some View {
         switch check.state {
-        case let .planned(counts?) where !counts.hasChanges:
-            Text("No changes").foregroundStyle(.secondary)
-        case let .planned(counts?):
-            CountsText(counts: counts, isOnAccent: false)
-        case .planned(nil):
-            Text("Planned").foregroundStyle(.secondary)
+        case .planned:
+            if let counts, counts.hasChanges {
+                CountsText(counts: counts, isOnAccent: false)
+            } else {
+                Text(counts == nil ? "Planned" : "No changes").foregroundStyle(.secondary)
+            }
         case .planning:
             HStack(spacing: 4) {
                 ProgressView().controlSize(.mini)

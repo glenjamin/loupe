@@ -196,6 +196,33 @@ struct TerraformPlansTests {
         #expect(!shown.contains("Refreshing state"))
     }
 
+    @Test func circleCIsOwnPlanJobStatusesAreCountedFromTheirPlansOnceRead() async throws {
+        let app = try await ConversationApp()
+        let pullRequest = try #require(app.mine.first { $0.repository == "tamarinworks/bedrock" && $0.number == 2193 })
+        try await app.github.setChecks(of: pullRequest.id, state: "PENDING", [
+            .status("ci/circleci: format", "SUCCESS", description: "Your tests passed on CircleCI!", url: job(0)),
+            .status("ci/circleci: plan-prod-platform", "SUCCESS", description: "Your tests passed on CircleCI!", url: "https://circleci.com/gh/tamarinworks/bedrock/5101"),
+            .status("ci/circleci: plan-stage-platform", "PENDING", description: "CircleCI is running your tests", url: "https://circleci.com/gh/tamarinworks/bedrock/5102"),
+            .status("ci/circleci: plan-edge", "FAILURE", description: "Your tests failed on CircleCI", url: job(4)),
+        ])
+        await app.tabs.lists.refresh()
+        app.tabs.open(pullRequest)
+        let tab = try #require(app.tabs.tab(id: pullRequest.id))
+
+        // Their words say nothing of the plan, so a planned env's counts wait for its plan.
+        #expect(tab.terraformPlans.map(\.name) == ["prod-platform", "stage-platform", "edge"])
+        #expect(tab.terraformPlans.map(\.state) == [.planned(nil), .planning, .failed(nil)])
+        let plans = TerraformPlans(client: client(FakeCircleCI.fixture()))
+        #expect(plans.summary(of: tab.terraformPlans).counts == .zero)
+
+        await plans.show(tab.terraformPlans)
+        let prod = try #require(tab.terraformPlans.first)
+        #expect(plans.counts(of: prod) == TerraformPlanCounts(add: 8, change: 1, destroy: 1))
+        let summary = plans.summary(of: tab.terraformPlans)
+        #expect(summary.counts == TerraformPlanCounts(add: 8, change: 1, destroy: 1))
+        #expect(summary.planned == 1 && summary.planning == 1 && summary.failed == 1)
+    }
+
     @Test func aPendingPlanSaysWhenItStartedAndWhetherItsPlanningYet() {
         let london = TimeZone(identifier: "Europe/London")!
         let locale = Locale(identifier: "en_GB")
