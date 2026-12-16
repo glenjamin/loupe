@@ -81,23 +81,26 @@ struct TerraformPlanOutlineTests {
 }
 
 /// A replacement forced by two attributes, and a resource destroyed for leaving the
-/// configuration.
-private let plan = TerraformPlan(resourceChanges: [
-    TerraformPlan.ResourceChange(
-        address: "module.queue.aws_sqs_queue.jobs", type: "aws_sqs_queue", name: "jobs", actionReason: "replace_because_cannot_update",
-        change: .init(
-            actions: ["delete", "create"],
-            before: .object(["name": .string("jobs.fifo"), "fifo_queue": .bool(true), "arn": .string("arn:aws:sqs:eu-west-1:000000000000:jobs.fifo")]),
-            after: .object(["name": .string("jobs"), "fifo_queue": .bool(false)]),
-            afterUnknown: .object(["arn": .bool(true)]),
-            replacePaths: [[.string("fifo_queue")], [.string("name")]]
-        )
-    ),
-    TerraformPlan.ResourceChange(
-        address: "aws_sns_topic.ec2-alerts", type: "aws_sns_topic", name: "ec2-alerts", actionReason: "delete_because_no_resource_config",
-        change: .init(actions: ["delete"], before: .object(["name": .string("ec2-alerts"), "display_name": .string("EC2 alerts")]))
-    ),
-])
+/// configuration, as the CLI prints them.
+private let plan = TerraformPlan(log: """
+    Terraform will perform the following actions:
+
+      # aws_sns_topic.ec2-alerts will be destroyed
+      # (because aws_sns_topic.ec2-alerts is not in configuration)
+      - resource "aws_sns_topic" "ec2-alerts" {
+          - display_name = "EC2 alerts" -> null
+          - name         = "ec2-alerts" -> null
+        }
+
+      # module.queue.aws_sqs_queue.jobs must be replaced
+    -/+ resource "aws_sqs_queue" "jobs" {
+          ~ arn        = "arn:aws:sqs:eu-west-1:000000000000:jobs.fifo" -> (known after apply)
+          ~ fifo_queue = true -> false # forces replacement
+          ~ name       = "jobs.fifo" -> "jobs" # forces replacement
+        }
+
+    Plan: 1 to add, 0 to change, 2 to destroy.
+    """)!
 
 private func color(of words: String, in text: NSAttributedString) -> NSColor? {
     let range = (text.string as NSString).range(of: words)

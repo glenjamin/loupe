@@ -1,7 +1,7 @@
 import Foundation
 
 /// CircleCI's API as the `circleci` CLI reads it, over jobs held in memory: v3's jobs with their
-/// steps, each step's output, a workflow's jobs, a job's stored test results and its artifacts,
+/// steps and times, each step's output, a workflow's jobs, a job's stored test results and its artifacts,
 /// and v2's job by number for finding an older project's job. It refuses any token but `token`,
 /// answers a job with no artifacts as not found as CircleCI does, and records each path asked
 /// for, so tests can see what was read again.
@@ -22,8 +22,13 @@ public actor FakeCircleCI {
         /// Nil when it stored none.
         public var tests: [Test]?
         public var artifacts: [String]
+        public var queuedAt: Date
+        /// Nil while it's queued.
+        public var startedAt: Date?
 
-        public init(id: String, number: Int, name: String, project: String, workflow: String, outcome: String?, executions: [[Step]], tests: [Test]? = nil, artifacts: [String] = []) {
+        public static let startOfFixtures = Date(timeIntervalSince1970: 1_792_490_400)
+
+        public init(id: String, number: Int, name: String, project: String, workflow: String, outcome: String?, executions: [[Step]], tests: [Test]? = nil, artifacts: [String] = [], queuedAt: Date = startOfFixtures, startedAt: Date? = startOfFixtures) {
             self.id = id
             self.number = number
             self.name = name
@@ -33,6 +38,8 @@ public actor FakeCircleCI {
             self.executions = executions
             self.tests = tests
             self.artifacts = artifacts
+            self.queuedAt = queuedAt
+            self.startedAt = startedAt
         }
     }
 
@@ -85,12 +92,15 @@ public actor FakeCircleCI {
         self.pageSize = pageSize
     }
 
-    /// The failed jobs of `tamarinworks/marmot#14268` in `probe/pr-status.json`.
+    /// The failed jobs of `tamarinworks/marmot#14268` and the plan jobs of
+    /// `tamarinworks/bedrock#2193` in `probe/pr-status.json`.
     public static func fixture() -> FakeCircleCI {
-        FakeCircleCI(jobs: fixtureJobs)
+        FakeCircleCI(jobs: fixtureJobs + terraformJobs)
     }
 
+    /// Adds `job`, or replaces the one with its id, as when it moves on.
     public func add(_ job: Job) {
+        jobs.removeAll { $0.id == job.id }
         jobs.append(job)
     }
 
@@ -173,8 +183,16 @@ public actor FakeCircleCI {
                 return wire
             }]
         }
-        let attributes: [String: Any] = ["name": job.name, "type": "build", "phase": job.outcome == nil ? "started" : "ended", "outcome": job.outcome ?? "", "started_at": "2026-10-20T10:00:00Z", "parallel_executions": executions]
+        var attributes: [String: Any] = ["name": job.name, "type": "build", "phase": job.outcome != nil ? "ended" : job.startedAt == nil ? "queued" : "started", "outcome": job.outcome ?? "", "queued_at": stamp(job.queuedAt), "parallel_executions": executions]
+        if let startedAt = job.startedAt { attributes["started_at"] = stamp(startedAt) }
         return ["id": job.id, "attributes": attributes, "references": ["workflow": ["id": job.workflow], "project": ["id": "00000000-0000-4000-8000-000000000001"]]]
+    }
+
+    /// As CircleCI writes them, to the millisecond.
+    private func stamp(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: date)
     }
 
     private func json(_ object: Any, _ url: URL, status: Int = 200) -> (Data, HTTPURLResponse) {

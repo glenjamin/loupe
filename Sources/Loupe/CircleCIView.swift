@@ -428,7 +428,8 @@ struct TerminalTextView: NSViewRepresentable {
 @MainActor
 enum CircleCIPages {
     private static let pages = NSMapTable<PullRequestTab, CircleCIFailures>.weakToStrongObjects()
-    private static let client: CircleCIJobs = {
+    /// Shared with the Terraform pane, which reads plans from the same jobs.
+    static let client: CircleCIJobs = {
         guard let fake = FixtureRun.circleCI else { return CircleCIJobs.live(environment: FixtureRun.circleCIEnvironment) }
         return CircleCIJobs(token: FakeCircleCI.token, transport: transport(to: fake))
     }()

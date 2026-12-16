@@ -4,7 +4,7 @@ import LoupeCore
 /// `Loupe` opens the PR list; `Loupe <diff>` opens a diff file; `Loupe --bench <diff>
 /// [path-substring]` times parse, render and layout headlessly and exits; `Loupe --dependencies
 /// <checkout> <base>...<head>` prints how those changes' files are ordered and exits; `Loupe
-/// --terraform-plan <plan.json | run URL>` prints a Terraform plan as the app reads it and exits.
+/// --terraform-plan <log file | job URL>` prints a Terraform plan as the app reads it and exits.
 @main
 enum Entry {
     @MainActor
@@ -28,7 +28,7 @@ enum Entry {
             RunLoop.main.run()
         }
         if args.first?.hasPrefix("-") == true || args.count > 1 {
-            FileHandle.standardError.write(Data("usage: Loupe [diff-file] | --bench <diff-file> [path-substring] | --dependencies <checkout> <base>...<head> | --terraform-plan <plan.json | run URL> | --fixture-checkouts <dir>\n".utf8))
+            FileHandle.standardError.write(Data("usage: Loupe [diff-file] | --bench <diff-file> [path-substring] | --dependencies <checkout> <base>...<head> | --terraform-plan <log file | job URL> | --fixture-checkouts <dir>\n".utf8))
             exit(2)
         }
         // Native tooltips, SwiftUI's `.help` included, show sooner than macOS's default; registered

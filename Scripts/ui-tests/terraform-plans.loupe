@@ -1,6 +1,6 @@
-# A PR whose checks report Terraform Cloud runs offers them under Conversation: what the plans
-# add, destroy and change across its envs, each env's counts, and the chosen env's plan as a row
-# for each resource, collapsed until expanded, read from Terraform Cloud.
+# A PR whose checks report Terraform plans run on CircleCI offers them under Conversation: what
+# the plans add, destroy and change across its envs, each env's counts, and the chosen env's plan
+# as a row for each resource, collapsed until expanded, read from its job's log.
 wait settled
 open tamarinworks/bedrock#2193
 wait settled
@@ -90,9 +90,9 @@ wait settled
 wait until #terraform-refresh
 expect disclosure ~"aws_route53_record.grpc" in #terraform-plan has value "1"
 
-# The run opens in the browser.
-click button "Open in Terraform Cloud" in #terraform-pane
-expect-request app.terraform.io/app/tamarinworks/stage-platform/runs/run-fix8MJqSoTyhdSIM
+# The job opens in the browser.
+click button "Open in CircleCI" in #terraform-pane
+expect-request circleci.com/gh/tamarinworks/bedrock/5102
 
 # ⌃1 and ⌃5 go between the conversation and the plans, which keep the env chosen.
 press ctrl+1

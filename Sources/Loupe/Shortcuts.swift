@@ -61,7 +61,7 @@ enum Shortcut: CaseIterable {
         case .files: "Files changed"
         case .visualReview: "Visual review"
         case .circleCI: "Failed CircleCI jobs"
-        case .terraform: "Terraform Cloud's plans"
+        case .terraform: "Terraform plans"
         case .openOnGitHub: "Open on GitHub"
         case .copyLink: "Copy the PR's link"
         case .openInEditor: "Check out and open in the editor"

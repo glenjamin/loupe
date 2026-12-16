@@ -2,33 +2,29 @@ import Foundation
 import LoupeCore
 import LoupeModel
 
-/// What Terraform Cloud planned for a PR, for its Terraform pane: each workspace ("env") its
-/// checks report a run in, and for the one chosen, that run's plan, read when first chosen and
-/// kept.
+/// What a PR's plan jobs planned, for its Terraform pane: each env its checks report a plan for,
+/// and each one's plan, read from its CircleCI job's log and kept.
 @Observable
 @MainActor
 public final class TerraformPlans {
     public enum Loading: Sendable {
         case loading
         case loaded(TerraformRunPlan)
-        case failed(TerraformCloudRuns.Failure)
+        case failed(CircleCIJobs.Failure)
     }
 
     /// The checks the envs are listed from.
     public private(set) var checks: [TerraformPlanCheck] = []
     public private(set) var selectedId: TerraformPlanCheck.ID?
-    /// The hosts among the checks' that `terraform login` hasn't signed in to, so no plan of
-    /// theirs can be read.
-    public private(set) var signedOutHosts: [String] = []
-    /// By run.
+    /// By job link.
     private var plans: [String: Loading] = [:]
-    /// The runs whose plans are being read again, still showing what was read before.
+    /// The jobs whose plans are being read again, still showing what was read before.
     private var refreshing: Set<String> = []
-    /// When each run still planning was queued and started planning, by run, as last read.
+    /// When each job still planning was queued and started, by job link, as last read.
     private var times: [String: TerraformRunTimes] = [:]
-    /// Each finished plan's rows, by run, made once it's read.
+    /// Each finished plan's rows, by job link, made once it's read.
     private var outlines: [String: TerraformPlanOutline] = [:]
-    /// Which resources of each run's plan are expanded and which row the keys act on, kept while
+    /// Which resources of each job's plan are expanded and which row the keys act on, kept while
     /// the tab lives so going back to an env finds it as it was left.
     private var folds: [String: Fold] = [:]
 
@@ -37,9 +33,9 @@ public final class TerraformPlans {
         var current: String?
     }
 
-    private let client: TerraformCloudRuns
+    private let client: CircleCIJobs
 
-    public init(client: TerraformCloudRuns) {
+    public init(client: CircleCIJobs) {
         self.client = client
     }
 
@@ -48,38 +44,38 @@ public final class TerraformPlans {
     }
 
     public func plan(of check: TerraformPlanCheck) -> Loading? {
-        plans[check.runId]
+        plans[check.key]
     }
 
     /// When a run still planning was queued and started planning, once read.
     public func times(of check: TerraformPlanCheck) -> TerraformRunTimes? {
-        times[check.runId]
+        times[check.key]
     }
 
     /// The plan as rows of resources, once it's read and if it planned.
     public func outline(of check: TerraformPlanCheck) -> TerraformPlanOutline? {
-        outlines[check.runId]
+        outlines[check.key]
     }
 
     /// The resources expanded in the plan; each starts collapsed.
     public func expanded(in check: TerraformPlanCheck) -> Set<String> {
-        folds[check.runId]?.expanded ?? []
+        folds[check.key]?.expanded ?? []
     }
 
     /// The resource whose row the keys act on, if one has been picked.
     public func current(in check: TerraformPlanCheck) -> String? {
-        folds[check.runId]?.current
+        folds[check.key]?.current
     }
 
     public func setCurrent(_ id: String?, in check: TerraformPlanCheck) {
-        folds[check.runId, default: Fold()].current = id
+        folds[check.key, default: Fold()].current = id
     }
 
     public func setExpanded(_ ids: Set<String>, _ isExpanded: Bool, in check: TerraformPlanCheck) {
         if isExpanded {
-            folds[check.runId, default: Fold()].expanded.formUnion(ids)
+            folds[check.key, default: Fold()].expanded.formUnion(ids)
         } else {
-            folds[check.runId, default: Fold()].expanded.subtract(ids)
+            folds[check.key, default: Fold()].expanded.subtract(ids)
         }
     }
 
@@ -100,13 +96,14 @@ public final class TerraformPlans {
     }
 
     /// Lists the envs `checks` report, keeping the one chosen if it's still among them, and
-    /// reads every env's plan whose run is new, all at once, each shown as it arrives.
+    /// reads the plan of every env with changes whose job is new, all at once, each shown as it
+    /// arrives. An env whose check says it has no changes is read once it's chosen, as CI may
+    /// plan every env on every PR.
     public func show(_ checks: [TerraformPlanCheck]) async {
         self.checks = checks
-        signedOutHosts = Array(Set(checks.map(\.host))).sorted().filter { !client.hasToken(for: $0) }
         if selected == nil { selectedId = nil }
         await withTaskGroup(of: Void.self) { group in
-            for check in checks {
+            for check in checks where check.counts?.hasChanges != false || check.id == selectedId {
                 group.addTask { await self.load(check) }
             }
         }
@@ -114,21 +111,21 @@ public final class TerraformPlans {
 
     /// Whether the plan is being read again, while what was read before stays shown.
     public func isRefreshing(_ check: TerraformPlanCheck) -> Bool {
-        refreshing.contains(check.runId)
+        refreshing.contains(check.key)
     }
 
-    /// Reads the plan again from Terraform Cloud, rather than from what was kept of it, keeping
-    /// what was read before and what's expanded until the new one arrives.
+    /// Reads the plan again from CircleCI, keeping what was read before and what's expanded until
+    /// the new one arrives.
     public func refresh(_ check: TerraformPlanCheck) async {
-        guard check.state != .planning, !refreshing.contains(check.runId) else { return }
-        guard case .loaded? = plans[check.runId] else {
-            plans[check.runId] = nil
+        guard check.state != .planning, !refreshing.contains(check.key) else { return }
+        guard case .loaded? = plans[check.key] else {
+            plans[check.key] = nil
             await load(check)
             return
         }
-        refreshing.insert(check.runId)
-        defer { refreshing.remove(check.runId) }
-        await read(check, fresh: true)
+        refreshing.insert(check.key)
+        defer { refreshing.remove(check.key) }
+        await read(check)
     }
 
     public func select(_ id: TerraformPlanCheck.ID?) async {
@@ -136,45 +133,50 @@ public final class TerraformPlans {
         if let selected { await load(selected) }
     }
 
-    /// Asks again for whatever couldn't be read, as after `terraform login`.
+    /// Asks again for whatever couldn't be read, as after `circleci auth login`.
     public func retry() async {
         plans = plans.filter { if case .failed = $0.value { false } else { true } }
         await show(checks)
     }
 
     private func load(_ check: TerraformPlanCheck) async {
-        // A run still planning has no plan to read; its check says when it's done. The chosen
-        // one's times are read each time it's shown, as it moves from queued to planning. One
+        // A job still planning has no plan to read; its check says when it's done. The chosen
+        // one's times are read each time it's shown, as it moves from queued to running. One
         // read before it had finished is read again.
         guard check.state != .planning else {
             if check.id == selectedId { await readTimes(check) }
             return
         }
-        switch plans[check.runId] {
+        switch plans[check.key] {
         case nil, .loaded(.unfinished)?: break
         default: return
         }
-        plans[check.runId] = .loading
-        await read(check, fresh: false)
+        plans[check.key] = .loading
+        await read(check)
     }
 
     /// Left unsaid if they can't be read; the pane says it's planning either way.
     private func readTimes(_ check: TerraformPlanCheck) async {
-        if let read = try? await client.times(of: check) { times[check.runId] = read }
+        if let read = try? await client.times(of: check) { times[check.key] = read }
     }
 
-    private func read(_ check: TerraformPlanCheck, fresh: Bool) async {
+    private func read(_ check: TerraformPlanCheck) async {
         do {
-            let plan = try await client.plan(of: check, fresh: fresh)
-            outlines[check.runId] = if case let .planned(planned) = plan { TerraformPlanOutline(planned) } else { nil }
-            plans[check.runId] = .loaded(plan)
+            let plan = try await client.plan(of: check)
+            outlines[check.key] = if case let .planned(planned) = plan { TerraformPlanOutline(planned) } else { nil }
+            plans[check.key] = .loaded(plan)
         } catch {
             // A read given up on, as when the PR's tab is left, is read again when next shown.
             if Task.isCancelled {
-                if case .loading? = plans[check.runId] { plans[check.runId] = nil }
+                if case .loading? = plans[check.key] { plans[check.key] = nil }
             } else {
-                plans[check.runId] = .failed(error)
+                plans[check.key] = .failed(error)
             }
         }
     }
+}
+
+private extension TerraformPlanCheck {
+    /// Its job's link, which a new run of the job changes.
+    var key: String { url.absoluteString }
 }

@@ -1,28 +1,23 @@
 import Foundation
 
-/// A Terraform Cloud run a check reports on: the workspace ("env") it planned in, its link and
-/// what the check says of its plan. Terraform Cloud reports each workspace's speculative plan on
-/// a PR's head commit as a commit status, `Terraform Cloud/<org>/<workspace>`, linking the run.
+/// A CI job planning one Terraform root module ("env"), as a check reports it: a commit status
+/// named `terraform/<env>`, whose description gives the plan's counts in Terraform Cloud's
+/// words, linking the CircleCI job whose log holds the plan.
 public struct TerraformPlanCheck: Sendable, Hashable, Identifiable {
-    public var organization: String
-    public var workspace: String
-    public var runId: String
-    /// The run's page in Terraform Cloud.
+    public var name: String
+    public var link: CircleCIJobLink
+    /// The job's page in CircleCI.
     public var url: URL
     public var state: State
 
-    public init(organization: String, workspace: String, runId: String, url: URL, state: State) {
-        self.organization = organization
-        self.workspace = workspace
-        self.runId = runId
+    public init(name: String, link: CircleCIJobLink, url: URL, state: State) {
+        self.name = name
+        self.link = link
         self.url = url
         self.state = state
     }
 
-    public var id: String { "\(organization)/\(workspace)" }
-
-    /// The host the run's API is on: app.terraform.io, or a Terraform Enterprise's own.
-    public var host: String { url.host() ?? "app.terraform.io" }
+    public var id: String { name }
 
     public enum State: Sendable, Hashable {
         /// Planned, with the counts the check gives, which "has no changes" gives as zero; nil
@@ -38,11 +33,11 @@ public struct TerraformPlanCheck: Sendable, Hashable, Identifiable {
     }
 }
 
-/// When a run still under way began, as Terraform Cloud records it.
+/// When a job still under way was queued and started.
 public struct TerraformRunTimes: Sendable, Equatable {
-    /// When it was queued to plan, as its check went pending.
+    /// When it was queued, as its check went pending.
     public var queuedAt: Date
-    /// When it started planning; nil while it's still queued.
+    /// When it started running; nil while it's still queued.
     public var planningAt: Date?
 
     public init(queuedAt: Date, planningAt: Date?) {
@@ -88,6 +83,11 @@ public struct TerraformPlanCounts: Sendable, Hashable {
         Self(add: lhs.add + rhs.add, change: lhs.change + rhs.change, destroy: lhs.destroy + rhs.destroy, import: lhs.import + rhs.import)
     }
 
+    /// "8 to add, 1 to change, 1 to destroy", with "1 to import, " first when there are imports.
+    public var summary: String {
+        (`import` > 0 ? "\(`import`) to import, " : "") + "\(add) to add, \(change) to change, \(destroy) to destroy"
+    }
+
     /// Reads "Terraform plan: 1 to import, 8 to add, 1 to change, 1 to destroy." and "Terraform
     /// plan has no changes."; nil for words with neither.
     public init?(checkDescription text: String) {
@@ -107,7 +107,7 @@ public struct TerraformPlanCounts: Sendable, Hashable {
 public struct TerraformPlansSummary: Sendable, Hashable {
     /// Summed over the plans whose checks give counts.
     public var counts: TerraformPlanCounts
-    /// How many workspaces have a plan.
+    /// How many envs have a plan.
     public var planned: Int
     public var planning: Int
     public var failed: Int
@@ -121,38 +121,20 @@ public struct TerraformPlansSummary: Sendable, Hashable {
 }
 
 extension [CheckContext] {
-    /// The checks reporting Terraform Cloud runs, in GitHub's order. A workspace whose run wasn't
-    /// triggered, as its working directory didn't change, links no run and is left out.
+    /// The checks reporting Terraform plans run on CircleCI, in GitHub's order: those named
+    /// `terraform/<env>` whose links lead to a CircleCI job.
     public var terraformPlans: [TerraformPlanCheck] {
         compactMap { context in
-            guard context.name.hasPrefix("Terraform"), let link = context.url.flatMap(TerraformRunLink.init(url:)) else { return nil }
+            let prefix = "terraform/"
+            guard context.name.lowercased().hasPrefix(prefix), context.name.count > prefix.count,
+                  let string = context.url, let url = URL(string: string), let link = CircleCIJobLink(url: string) else { return nil }
             let state: TerraformPlanCheck.State = switch context.status {
             case .pending: .planning
             case .failure, .neutral: .failed(context.description)
             case .success: .planned(context.description.flatMap(TerraformPlanCounts.init(checkDescription:)))
             }
-            return TerraformPlanCheck(organization: link.organization, workspace: link.workspace, runId: link.runId, url: link.url, state: state)
+            return TerraformPlanCheck(name: String(context.name.dropFirst(prefix.count)), link: link, url: url, state: state)
         }
-    }
-}
-
-/// A run's page: `https://<host>/app/<org>/<workspace>/runs/<run id>`, or with
-/// `/workspaces/<workspace>` as Terraform Cloud's newer links have it.
-public struct TerraformRunLink: Sendable {
-    public let organization: String
-    public let workspace: String
-    public let runId: String
-    public let url: URL
-
-    public init?(url string: String) {
-        guard let url = URL(string: string), url.scheme?.lowercased() == "https" else { return nil }
-        let parts = url.pathComponents.filter { $0 != "/" }
-        guard parts.count >= 5, parts[0] == "app", let runs = parts.lastIndex(of: "runs"), runs >= 3, runs + 1 < parts.count,
-              parts[runs + 1].hasPrefix("run-") else { return nil }
-        organization = parts[1]
-        workspace = parts[runs - 1]
-        runId = parts[runs + 1]
-        self.url = url
     }
 }
 

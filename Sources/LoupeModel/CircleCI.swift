@@ -72,14 +72,19 @@ public struct CircleCIJob: Sendable, Hashable, Identifiable {
     /// Every execution's steps, the first execution's first.
     public var steps: [CircleCIStep]
     public var executionCount: Int
+    /// When it was queued, and when it started running, once it has.
+    public var queuedAt: Date?
+    public var startedAt: Date?
 
-    public init(id: String, name: String, outcome: String?, workflowId: String?, steps: [CircleCIStep], executionCount: Int) {
+    public init(id: String, name: String, outcome: String?, workflowId: String?, steps: [CircleCIStep], executionCount: Int, queuedAt: Date? = nil, startedAt: Date? = nil) {
         self.id = id
         self.name = name
         self.outcome = outcome
         self.workflowId = workflowId
         self.steps = steps
         self.executionCount = executionCount
+        self.queuedAt = queuedAt
+        self.startedAt = startedAt
     }
 
     public var failedSteps: [CircleCIStep] {

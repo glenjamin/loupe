@@ -1,13 +1,12 @@
 import AppKit
 import LoupeCore
-import LoupeFakeGitHub
 import LoupeInbox
 import LoupeModel
 import SwiftUI
 
-/// The sidebar's row for Terraform Cloud's plans of the PR, under Conversation, while its checks
-/// report any runs: what the plans add, destroy and change, summed, and across how many
-/// workspaces ("envs").
+/// The sidebar's row for the PR's Terraform plans, under Conversation, while its checks report
+/// any: what the plans add, destroy and change, summed, and across how many root modules
+/// ("envs").
 struct TerraformRow: View {
     @Bindable var tab: PullRequestTab
     @State private var isHovered = false
@@ -33,7 +32,7 @@ struct TerraformRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(Text(verbatim: "Show Terraform Cloud's plans (⌃5)"))
+        .help(Text(verbatim: "Show the Terraform plans (⌃5)"))
         .accessibilityAddTraits(isShown ? .isSelected : [])
         .accessibilityIdentifier("terraform-row")
         .foregroundStyle(isShown ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
@@ -93,7 +92,7 @@ private struct CountsText: View {
     }
 }
 
-/// Terraform Cloud's plans beside the sidebar: the envs it planned in, each with its counts, and
+/// The PR's Terraform plans beside the sidebar: the envs CI planned, each with its counts, and
 /// the chosen one's plan as Terraform prints it. The plans are read by the PR's view, in the
 /// background, each shown here as it arrives.
 struct TerraformPane: View {
@@ -104,10 +103,6 @@ struct TerraformPane: View {
         VStack(spacing: 0) {
             bar
             Divider()
-            if let host = plans.signedOutHosts.first {
-                SignInBanner(host: host) { Task { await plans.retry() } }
-                Divider()
-            }
             HStack(spacing: 0) {
                 envList
                     .frame(width: 260)
@@ -125,15 +120,15 @@ struct TerraformPane: View {
         HStack(spacing: 8) {
             Image(systemName: TerraformRow.symbol)
                 .foregroundStyle(.secondary)
-            Text("Terraform Cloud")
+            Text("Terraform")
                 .font(.headline)
             SummaryText(summary: TerraformPlansSummary(checks), isOnAccent: false)
                 .lineLimit(1)
             Spacer(minLength: 8)
             if let check = plans.selected {
-                Button("Open in Terraform Cloud", systemImage: "safari") { openInBrowser(check.url) }
+                Button("Open in CircleCI", systemImage: "safari") { openInBrowser(check.url) }
                     .labelStyle(.iconOnly)
-                    .help("Open the run in Terraform Cloud in the default browser")
+                    .help("Open the plan's job in CircleCI in the default browser")
             }
         }
         .font(.callout)
@@ -143,18 +138,17 @@ struct TerraformPane: View {
     }
 
     private var envList: some View {
-        let showsOrganization = Set(checks.map(\.organization)).count > 1
-        return List(selection: Binding(get: { plans.selectedId }, set: { id in Task { await plans.select(id) } })) {
+        List(selection: Binding(get: { plans.selectedId }, set: { id in Task { await plans.select(id) } })) {
             ForEach(checks) { check in
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: showsOrganization ? check.id : check.workspace)
+                    Text(verbatim: check.name)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     EnvState(check: check)
                         .font(.caption)
                 }
                 .padding(.vertical, 2)
-                .help(Text(verbatim: check.id))
+                .help(Text(verbatim: check.name))
                 .tag(check.id)
             }
         }
@@ -165,7 +159,7 @@ struct TerraformPane: View {
     private var detail: some View {
         if let check = plans.selected {
             PlanView(plans: plans, check: check)
-                .id(check.runId)
+                .id(check.url)
         } else {
             ContentUnavailableView {
                 Label("Choose an environment", systemImage: TerraformRow.symbol)
@@ -210,7 +204,7 @@ private struct PlanView: View {
     var body: some View {
         if check.state == .planning {
             ContentUnavailableView {
-                Label("Terraform Cloud is still planning", systemImage: "clock")
+                Label("Still planning", systemImage: "clock")
             } description: {
                 VStack(spacing: 4) {
                     if let times = plans.times(of: check) {
@@ -218,15 +212,15 @@ private struct PlanView: View {
                             Text(verbatim: "\(times.summary(now: now)).")
                         }
                     }
-                    Text(verbatim: "\(check.workspace)'s plan shows here once it has finished.")
+                    Text(verbatim: "\(check.name)'s plan shows here once its job has finished.")
                 }
             } actions: {
-                Button("Open in Terraform Cloud") { openInBrowser(check.url) }
+                Button("Open in CircleCI") { openInBrowser(check.url) }
             }
         } else {
             switch plans.plan(of: check) {
             case .loading, nil:
-                LoadingLabel(title: "Reading the plan from Terraform Cloud…")
+                LoadingLabel(title: "Reading the plan from CircleCI…")
             case let .failed(failure):
                 ContentUnavailableView {
                     Label(failure.title, systemImage: "exclamationmark.triangle")
@@ -237,7 +231,7 @@ private struct PlanView: View {
                 }
             case let .loaded(.planned(plan)):
                 VStack(spacing: 0) {
-                    header(Text(verbatim: "Plan: \(TerraformPlanText.summary(plan.counts))."), expandsAll: plans.outline(of: check)?.resources.isEmpty == false)
+                    header(Text(verbatim: plan.resources.isEmpty && plan.outputs.isEmpty ? "No changes." : "Plan: \(plan.counts.summary)."), expandsAll: !plan.resources.isEmpty)
                     Divider()
                     if let outline = plans.outline(of: check) {
                         PlanOutlineView(plans: plans, check: check, outline: outline, expanded: plans.expanded(in: check), current: plans.current(in: check))
@@ -248,16 +242,16 @@ private struct PlanView: View {
                 VStack(spacing: 0) {
                     header(Text("The plan errored").foregroundStyle(.diffDanger))
                     Divider()
-                    TerminalTextView(text: log.isEmpty ? "Terraform Cloud kept no log of the error." : log, identity: check.runId, scrollsToEnd: false)
+                    TerminalTextView(text: log.isEmpty ? "CircleCI kept no log of the error." : log, identity: check.url.absoluteString, scrollsToEnd: false)
                         .accessibilityIdentifier("terraform-plan")
                 }
             case let .loaded(.unfinished(status)):
                 ContentUnavailableView {
                     Label("No plan to show", systemImage: "questionmark.circle")
                 } description: {
-                    Text(verbatim: "Terraform Cloud says the run is \(status.replacingOccurrences(of: "_", with: " ")).")
+                    Text(verbatim: "CircleCI says the job is \(status.replacingOccurrences(of: "_", with: " ")).")
                 } actions: {
-                    Button("Open in Terraform Cloud") { openInBrowser(check.url) }
+                    Button("Open in CircleCI") { openInBrowser(check.url) }
                 }
             }
         }
@@ -265,7 +259,7 @@ private struct PlanView: View {
 
     private func header(_ summary: Text, expandsAll: Bool = false) -> some View {
         HStack(spacing: 8) {
-            Text(verbatim: check.workspace).font(.headline).lineLimit(1)
+            Text(verbatim: check.name).font(.headline).lineLimit(1)
             summary.foregroundStyle(.secondary).lineLimit(1)
             Spacer(minLength: 0)
             if plans.isRefreshing(check) {
@@ -274,7 +268,7 @@ private struct PlanView: View {
                 Button("Refresh", systemImage: "arrow.clockwise") { Task { await plans.refresh(check) } }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
-                    .help("Read the plan again from Terraform Cloud (⌘R)")
+                    .help("Read the plan again from CircleCI (⌘R)")
                     .accessibilityIdentifier("terraform-refresh")
             }
             if expandsAll {
@@ -302,43 +296,15 @@ private struct PlanView: View {
     }
 }
 
-/// Says the plans can't be read until `terraform login` signs in to `host`.
-private struct SignInBanner: View {
-    let host: String
-    let retry: () -> Void
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "key")
-                .foregroundStyle(.diffAttention)
-            Text(LocalizedStringKey(TerraformCloudRuns.Failure.signedOut(host: host).message))
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            Button("Try Again", action: retry)
-        }
-        .font(.callout)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.quaternary.opacity(0.5))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("terraform-sign-in")
-    }
-}
-
 /// Each tab's Terraform plans, made when first shown and kept while the tab lives, read with
-/// `terraform login`'s token, or from the fake Terraform Cloud in a fixture run.
+/// the CircleCI pane's client.
 @MainActor
 enum TerraformPages {
     private static let pages = NSMapTable<PullRequestTab, TerraformPlans>.weakToStrongObjects()
-    private static let client: TerraformCloudRuns = {
-        guard let fake = FixtureRun.terraformCloud else { return TerraformCloudRuns.live() }
-        return TerraformCloudRuns(token: FakeTerraformCloud.token, transport: transport(to: fake))
-    }()
 
     static func plans(for tab: PullRequestTab) -> TerraformPlans {
         if let plans = pages.object(forKey: tab) { return plans }
-        let plans = TerraformPlans(client: client)
+        let plans = TerraformPlans(client: CircleCIPages.client)
         pages.setObject(plans, forKey: tab)
         return plans
     }
@@ -346,8 +312,4 @@ enum TerraformPages {
     static func existingPlans(for tab: PullRequestTab) -> TerraformPlans? {
         pages.object(forKey: tab)
     }
-}
-
-private func transport(to fake: FakeTerraformCloud) -> TerraformCloudRuns.Transport {
-    { request in try await fake.send(request) }
 }

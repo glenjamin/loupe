@@ -50,7 +50,7 @@ struct PlanOutlineView: NSViewRepresentable {
         let check = check
         textView.onExpand = { ids, isExpanded in plans.setExpanded(ids, isExpanded, in: check) }
         textView.onCurrent = { plans.setCurrent($0, in: check) }
-        textView.show(outline, identity: check.runId, expanded: expanded, current: current)
+        textView.show(outline, identity: check.url.absoluteString, expanded: expanded, current: current)
     }
 }
 

@@ -1,157 +1,157 @@
 import Foundation
 
-/// What a plan would do, from Terraform's JSON plan (`terraform show -json`, which Terraform
-/// Cloud serves as a plan's JSON output): each resource's change and each output's.
-public struct TerraformPlan: Sendable, Equatable, Decodable {
-    public var resourceChanges: [ResourceChange]
-    /// By output name.
-    public var outputChanges: [String: Change]
-
-    public init(resourceChanges: [ResourceChange], outputChanges: [String: Change] = [:]) {
-        self.resourceChanges = resourceChanges
-        self.outputChanges = outputChanges
+/// What a plan would do, read from the log of the CI job that ran `terraform plan`: each
+/// resource's change as the CLI prints it, then the "Plan:" line's counts and the outputs'
+/// changes. Only what follows "Terraform will perform the following actions:" is read, so
+/// refreshing and changes made outside Terraform are left out.
+public struct TerraformPlan: Sendable, Equatable {
+    public enum Action: Sendable, Equatable {
+        case none, create, delete, update, replace, read
+        /// No longer managed, but left alone rather than destroyed.
+        case forget
     }
 
-    /// Reads the JSON plan.
-    public init(json data: Data) throws {
-        self = try JSONDecoder().decode(Self.self, from: data)
+    public struct Resource: Sendable, Equatable {
+        /// The address, with the deposed object's key for a deposed one; the new address for one
+        /// that moved.
+        public var id: String
+        /// The address the CLI's comment starts with: the old one for one that moved.
+        public var address: String
+        /// What the comment says will happen, after the address: "will be created".
+        public var phrase: String
+        public var action: Action
+        /// The CLI's symbol before its block, such as "+" or "-/+"; empty when it has none, as
+        /// for a move alone.
+        public var symbol: String
+        /// The comments under the first saying why: "(because … is not in configuration)".
+        public var reasons: [String]
+        /// The attributes whose change forces a replacement, as the block names them.
+        public var forcing: [String]
+        /// The block as printed, `resource "type" "name" {` to `}`, each line indented as printed.
+        public var block: [String]
+
+        public init(id: String, address: String, phrase: String, action: Action, symbol: String, reasons: [String] = [], forcing: [String] = [], block: [String] = []) {
+            self.id = id
+            self.address = address
+            self.phrase = phrase
+            self.action = action
+            self.symbol = symbol
+            self.reasons = reasons
+            self.forcing = forcing
+            self.block = block
+        }
     }
 
-    public init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        resourceChanges = try container.decodeIfPresent([ResourceChange].self, forKey: .resourceChanges) ?? []
-        outputChanges = try container.decodeIfPresent([String: Change].self, forKey: .outputChanges) ?? [:]
-    }
+    public var resources: [Resource]
+    /// The "Plan:" line's, or counted from the resources when it has none.
+    public var counts: TerraformPlanCounts
+    /// The lines under "Changes to Outputs:", as printed.
+    public var outputs: [String]
 
-    /// The plan's counts, as Terraform's "Plan:" line gives them.
-    public var counts: TerraformPlanCounts {
-        resourceChanges.reduce(.zero) { counts, change in
+    public init(resources: [Resource], counts: TerraformPlanCounts? = nil, outputs: [String] = []) {
+        self.resources = resources
+        self.counts = counts ?? resources.reduce(.zero) { counts, resource in
             var counts = counts
-            let actions = change.change.actions
-            // As Terraform counts them: an object left alone by a `removed` block is neither.
-            if actions == ["create"] || actions.contains("create") && actions.contains("delete") { counts.add += 1 }
-            if actions.contains("delete") { counts.destroy += 1 }
-            if actions == ["update"] { counts.change += 1 }
-            if change.change.importing != nil { counts.import += 1 }
+            switch resource.action {
+            case .create: counts.add += 1
+            case .delete: counts.destroy += 1
+            case .update: counts.change += 1
+            case .replace: counts.add += 1; counts.destroy += 1
+            case .none, .read, .forget: break
+            }
             return counts
         }
+        self.outputs = outputs
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case resourceChanges = "resource_changes"
-        case outputChanges = "output_changes"
-    }
-
-    public struct ResourceChange: Sendable, Equatable, Decodable {
-        public var address: String
-        public var previousAddress: String?
-        /// "managed" for a resource, "data" for a data source.
-        public var mode: String
-        public var type: String
-        public var name: String
-        /// Set when the object is a deposed one, left over from a create-before-destroy.
-        public var deposed: String?
-        public var actionReason: String?
-        public var change: Change
-
-        public init(address: String, previousAddress: String? = nil, mode: String = "managed", type: String, name: String, deposed: String? = nil, actionReason: String? = nil, change: Change) {
-            self.address = address
-            self.previousAddress = previousAddress
-            self.mode = mode
-            self.type = type
-            self.name = name
-            self.deposed = deposed
-            self.actionReason = actionReason
-            self.change = change
+    /// Reads the last plan printed in `log`, with or without the CLI's colours; nil when it
+    /// holds none.
+    public init?(log: String) {
+        let lines = log.replacingOccurrences(of: "\r", with: "").replacing(/\u{1B}\[[0-9;]*[A-Za-z]/, with: "")
+            .split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let actions = lines.lastIndex { $0.trimmingCharacters(in: .whitespaces) == "Terraform will perform the following actions:" }
+        let outputsOnly = lines.lastIndex { $0.hasPrefix("Changes to Outputs:") }
+        guard let start = actions.map({ $0 + 1 }) ?? outputsOnly else {
+            guard lines.contains(where: { $0.hasPrefix("No changes.") }) else { return nil }
+            self.init(resources: [])
+            return
         }
-
-        private enum CodingKeys: String, CodingKey {
-            case address, mode, type, name, deposed, change
-            case previousAddress = "previous_address"
-            case actionReason = "action_reason"
+        var resources: [Resource] = []
+        var counts: TerraformPlanCounts?
+        var outputs: [String] = []
+        var index = start
+        while index < lines.count {
+            let line = lines[index]
+            if line.hasPrefix("Plan:") {
+                counts = TerraformPlanCounts(checkDescription: line)
+            } else if line.hasPrefix("Changes to Outputs:") {
+                index += 1
+                while index < lines.count, isIndented(lines[index]) {
+                    outputs.append(lines[index])
+                    index += 1
+                }
+                break
+            } else if isHeader(line) {
+                var end = index + 1
+                while end < lines.count, !isHeader(lines[end]), isIndented(lines[end]) {
+                    end += 1
+                }
+                resources.append(resource(Array(lines[index..<end])))
+                index = end
+                continue
+            } else if !isIndented(line) {
+                // What the CLI prints after the plan, such as where it was saved.
+                break
+            }
+            index += 1
         }
-    }
-
-    /// One object's or output's change: its value before and after, which parts of the after
-    /// aren't known until applied, which are sensitive on each side, and which force replacement.
-    public struct Change: Sendable, Equatable, Decodable {
-        /// "no-op", "create", "read", "update", "delete", and for a replacement "delete", "create"
-        /// or, created before destroyed, "create", "delete".
-        public var actions: [String]
-        public var before: JSONValue
-        public var after: JSONValue
-        /// `true` for a value not known until applied, or the same shape as `after` saying where.
-        public var afterUnknown: JSONValue
-        public var beforeSensitive: JSONValue
-        public var afterSensitive: JSONValue
-        /// Each path, a list of keys and indices, whose change forces the replacement.
-        public var replacePaths: [[JSONValue]]
-        /// Set when the plan imports the object.
-        public var importing: JSONValue?
-
-        public init(actions: [String], before: JSONValue = .null, after: JSONValue = .null, afterUnknown: JSONValue = .bool(false), beforeSensitive: JSONValue = .bool(false), afterSensitive: JSONValue = .bool(false), replacePaths: [[JSONValue]] = [], importing: JSONValue? = nil) {
-            self.actions = actions
-            self.before = before
-            self.after = after
-            self.afterUnknown = afterUnknown
-            self.beforeSensitive = beforeSensitive
-            self.afterSensitive = afterSensitive
-            self.replacePaths = replacePaths
-            self.importing = importing
-        }
-
-        public init(from decoder: any Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            actions = try container.decode([String].self, forKey: .actions)
-            before = try container.decodeIfPresent(JSONValue.self, forKey: .before) ?? .null
-            after = try container.decodeIfPresent(JSONValue.self, forKey: .after) ?? .null
-            afterUnknown = try container.decodeIfPresent(JSONValue.self, forKey: .afterUnknown) ?? .bool(false)
-            beforeSensitive = try container.decodeIfPresent(JSONValue.self, forKey: .beforeSensitive) ?? .bool(false)
-            afterSensitive = try container.decodeIfPresent(JSONValue.self, forKey: .afterSensitive) ?? .bool(false)
-            replacePaths = try container.decodeIfPresent([[JSONValue]].self, forKey: .replacePaths) ?? []
-            importing = try container.decodeIfPresent(JSONValue.self, forKey: .importing)
-        }
-
-        private enum CodingKeys: String, CodingKey {
-            case actions, before, after, importing
-            case afterUnknown = "after_unknown"
-            case beforeSensitive = "before_sensitive"
-            case afterSensitive = "after_sensitive"
-            case replacePaths = "replace_paths"
-        }
+        self.init(resources: resources, counts: counts, outputs: trimmed(outputs))
     }
 }
 
-/// Any JSON value. A number keeps the text it was written as, so a large or precise one reads
-/// as it did in the plan.
-public enum JSONValue: Sendable, Hashable, Decodable {
-    case null
-    case bool(Bool)
-    case number(String)
-    case string(String)
-    case array([JSONValue])
-    case object([String: JSONValue])
+/// `  # <address> will be created`: a resource's first comment, at the CLI's indent for them.
+private func isHeader(_ line: String) -> Bool {
+    line.hasPrefix("  # ") && !line.hasPrefix("  # (")
+}
 
-    public init(from decoder: any Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if container.decodeNil() {
-            self = .null
-        } else if let bool = try? container.decode(Bool.self) {
-            self = .bool(bool)
-        } else if let number = try? container.decode(Decimal.self) {
-            self = .number("\(number)")
-        } else if let string = try? container.decode(String.self) {
-            self = .string(string)
-        } else if let array = try? container.decode([JSONValue].self) {
-            self = .array(array)
-        } else {
-            self = .object(try container.decode([String: JSONValue].self))
-        }
+/// Part of a resource or output: blank, indented, or a replacement's symbol, which the CLI
+/// starts in the first column.
+private func isIndented(_ line: String) -> Bool {
+    line.isEmpty || line.hasPrefix(" ") || ["-/+ ", "+/- ", "+/. "].contains { line.hasPrefix($0) }
+}
+
+/// A resource from its comments and block, as printed.
+private func resource(_ lines: [String]) -> TerraformPlan.Resource {
+    let header = String(lines[0].dropFirst("  # ".count))
+    let markers = [" will be ", " must be ", " is tainted", " has moved to ", " will no longer be managed"]
+    let split = markers.compactMap { header.range(of: $0) }.min { $0.lowerBound < $1.lowerBound }
+    let address = split.map { String(header[..<$0.lowerBound]) } ?? header
+    let phrase = split.map { String(header[$0.lowerBound...].dropFirst()) } ?? ""
+    let reasons = lines.dropFirst().prefix { $0.hasPrefix("  # (") }.map { String($0.dropFirst("  # ".count)) }
+    let block = trimmed(Array(lines.dropFirst(1 + reasons.count)))
+    let symbol = block.first.map { $0.trimmingCharacters(in: .whitespaces).prefix { $0 != " " } }.map(String.init) ?? ""
+    let isSymbol = ["+", "-", "~", "-/+", "+/-", "<=", ".", "+/."].contains(symbol)
+    let moved = phrase.hasPrefix("has moved to ") ? String(phrase.dropFirst("has moved to ".count)) : nil
+    let forcing = block.filter { $0.hasSuffix("# forces replacement") }.compactMap { line -> String? in
+        let words = line.trimmingCharacters(in: .whitespaces).split(separator: " ")
+        let name = words.first.map { ["+", "-", "~"].contains($0) } == true ? words.dropFirst().first : words.first
+        return name.map(String.init)
     }
+    return TerraformPlan.Resource(id: moved ?? address, address: address, phrase: phrase, action: action(phrase), symbol: isSymbol ? symbol : "", reasons: reasons, forcing: forcing, block: block)
+}
 
-    public var isNull: Bool { self == .null }
+/// What the CLI's words for a resource say will happen to it.
+private func action(_ phrase: String) -> TerraformPlan.Action {
+    if phrase.contains("will not be destroyed") && !phrase.contains("replaced") { return .forget }
+    if phrase.contains("replaced") { return .replace }
+    if phrase.contains("destroyed") { return .delete }
+    if phrase.contains("created") { return .create }
+    if phrase.contains("updated in-place") { return .update }
+    if phrase.contains("read during apply") { return .read }
+    return .none
+}
 
-    public subscript(key: String) -> JSONValue? {
-        if case let .object(object) = self { object[key] } else { nil }
-    }
+/// Without the blank lines at either end.
+private func trimmed(_ lines: [String]) -> [String] {
+    Array(lines.drop { $0.trimmingCharacters(in: .whitespaces).isEmpty }.reversed().drop { $0.trimmingCharacters(in: .whitespaces).isEmpty }.reversed())
 }

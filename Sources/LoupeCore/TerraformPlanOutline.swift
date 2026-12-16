@@ -6,11 +6,7 @@ import LoupeModel
 /// Coloured by kind with the diff's syntax palette, and Terraform's symbols and actions in its
 /// add, destroy and change colours.
 public struct TerraformPlanOutline {
-    public enum Action: Sendable, Equatable {
-        case none, create, delete, update, replace, read
-        /// No longer managed, but left alone rather than destroyed.
-        case forget
-    }
+    public typealias Action = TerraformPlan.Action
 
     public struct Resource: Identifiable {
         /// The address, and the deposed object's key for a deposed one.
@@ -34,12 +30,12 @@ public struct TerraformPlanOutline {
     public let trailer: NSAttributedString
 
     public init(_ plan: TerraformPlan, fontSize: CGFloat = 12) {
-        resources = TerraformPlanText.shownResources(plan).map { resource in
+        resources = plan.resources.map { resource in
             let header = attributed(TerraformPlanText.row(resource), fontSize: fontSize)
             spaceOut(header)
             return Resource(
-                id: resource.address + (resource.deposed.map { " (deposed object \($0))" } ?? ""),
-                action: TerraformPlanText.action(resource),
+                id: resource.id,
+                action: resource.action,
                 header: header,
                 body: attributed(TerraformPlanText.block(resource) + [[]], fontSize: fontSize)
             )

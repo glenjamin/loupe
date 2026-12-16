@@ -74,6 +74,13 @@ public struct CircleCIJobs: Sendable {
         return jobs
     }
 
+    /// The job `link` leads to, finding it among its workflow's by `name` when the link names
+    /// only the workflow.
+    public func job(linkedBy link: CircleCIJobLink, name: String) async throws(Failure) -> CircleCIJob {
+        guard let id = try await jobIds(of: FailedCircleCICheck(name: name, link: link)).first else { throw .notFound }
+        return try await job(id)
+    }
+
     public func job(_ id: String) async throws(Failure) -> CircleCIJob {
         if let job = await kept.job(id) { return job }
         let wire: Entity<JobWire> = try await decode(get("api/v3/jobs/\(id)"))
@@ -254,6 +261,8 @@ private struct JobWire: Decodable {
         let name: String
         let phase: String?
         let outcome: String?
+        let queuedAt: String?
+        let startedAt: String?
         let parallelExecutions: [Execution]?
     }
 
@@ -283,8 +292,19 @@ private struct JobWire: Decodable {
             execution.steps.map { CircleCIStep(execution: index, number: $0.num, name: $0.name, outcome: $0.outcome.flatMap { $0.isEmpty ? nil : $0 }, exitCode: $0.exitCode, command: $0.command) }
         }
         let outcome = attributes.phase == "ended" ? attributes.outcome.flatMap { $0.isEmpty ? nil : $0 } : nil
-        return CircleCIJob(id: id.lowercased(), name: attributes.name, outcome: outcome, workflowId: references?.workflow?.id.lowercased(), steps: steps, executionCount: max(executions.count, 1))
+        return CircleCIJob(
+            id: id.lowercased(), name: attributes.name, outcome: outcome, workflowId: references?.workflow?.id.lowercased(), steps: steps,
+            executionCount: max(executions.count, 1), queuedAt: attributes.queuedAt.flatMap(circleCIDate), startedAt: attributes.startedAt.flatMap(circleCIDate)
+        )
     }
+}
+
+/// CircleCI's timestamps, which come with and without fractions of a second.
+private func circleCIDate(_ text: String) -> Date? {
+    let formatter = ISO8601DateFormatter()
+    if let date = formatter.date(from: text) { return date }
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return formatter.date(from: text)
 }
 
 private struct WorkflowJobWire: Decodable {

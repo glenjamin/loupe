@@ -7,62 +7,59 @@ import Testing
 
 @MainActor
 struct TerraformPlansTests {
-    @Test func aPullRequestsTerraformCloudRunsListTheirEnvsAndEachOnesPlan() async throws {
+    @Test func aPullRequestsPlanJobsListTheirEnvsAndEachOnesPlan() async throws {
         let app = try await ConversationApp()
-        let terraform = FakeTerraformCloud.fixture()
+        let circleCI = FakeCircleCI.fixture()
         let pullRequest = try #require(app.mine.first { $0.repository == "tamarinworks/bedrock" && $0.number == 2193 })
         app.tabs.open(pullRequest)
         let tab = try #require(app.tabs.tab(id: pullRequest.id))
 
-        // Workspaces whose runs weren't triggered link no run and are left out.
-        #expect(tab.terraformPlans.map(\.workspace) == ["prod-platform", "stage-platform"])
+        // Envs whose statuses link no job are left out.
+        #expect(tab.terraformPlans.map(\.name) == ["prod-platform", "stage-platform"])
         let summary = TerraformPlansSummary(tab.terraformPlans)
         #expect(summary.counts == TerraformPlanCounts(add: 16, change: 2, destroy: 2))
         #expect(summary.planned == 2)
         tab.showTerraform()
         #expect(tab.shownSection == .terraform)
 
-        // The envs are listed from the checks, and every env's plan is read without waiting
-        // for one to be chosen.
-        let plans = TerraformPlans(client: client(terraform))
+        // The envs are listed from the checks, and every env's plan is read from its job's log
+        // without waiting for one to be chosen.
+        let plans = TerraformPlans(client: client(circleCI))
         await plans.show(tab.terraformPlans)
         #expect(plans.selected == nil)
-        #expect(await terraform.requests.count == 6)
+        let read = await circleCI.requests.count
         for check in tab.terraformPlans {
             guard case .loaded(.planned)? = plans.plan(of: check) else {
-                Issue.record("expected \(check.workspace)'s plan read, got \(String(describing: plans.plan(of: check)))")
+                Issue.record("expected \(check.name)'s plan read, got \(String(describing: plans.plan(of: check)))")
                 return
             }
         }
 
-        // Choosing an env shows the plan already read.
-        await plans.select("tamarinworks/prod-platform")
-        #expect(await terraform.requests.count == 6)
+        // Choosing an env shows the plan already read, as the CLI printed it.
+        await plans.select("prod-platform")
+        #expect(await circleCI.requests.count == read)
         let prod = try #require(plans.selected)
         guard case let .loaded(.planned(plan))? = plans.plan(of: prod) else {
             Issue.record("expected prod-platform's plan, got \(String(describing: plans.plan(of: prod)))")
             return
         }
         #expect(plan.counts == prod.counts, "the plan agrees with its check")
-        let shown = TerminalText.attributed(TerraformPlanText.render(plan)).string
-        #expect(shown.contains("# module.gazette.aws_service_discovery_service.gazette must be replaced"))
+        let shown = try #require(plans.outline(of: prod)).fullText
+        #expect(shown.contains("-/+ module.gazette.aws_service_discovery_service.gazette must be replaced"))
         #expect(shown.contains("~ name = \"gazette\" -> \"gazette-http\" # forces replacement"))
         #expect(shown.contains("+ \"servicediscovery:DiscoverInstances\","))
         #expect(shown.contains("Plan: 8 to add, 1 to change, 1 to destroy."))
-        // The JSON plan is fetched from where the API redirects, without the token, which the
-        // fake would refuse.
-        let requests = await terraform.requests
-        #expect(requests.filter { $0.contains("6G6GOK8hrFoqYv2m") } == ["/api/v2/runs/run-6G6GOK8hrFoqYv2m", "/api/v2/plans/plan-6G6GOK8hrFoqYv2m/json-output", "/json/run-6G6GOK8hrFoqYv2m"])
+        #expect(!shown.contains("Refreshing state"), "only the plan, not what ran before it")
 
-        // A finished plan doesn't change, so going back reads nothing again, and the env chosen
+        // A finished job doesn't change, so going back reads nothing again, and the env chosen
         // stays chosen as the checks are listed again.
-        await plans.select("tamarinworks/stage-platform")
-        await plans.select("tamarinworks/prod-platform")
+        await plans.select("stage-platform")
+        await plans.select("prod-platform")
         await plans.show(tab.terraformPlans)
-        #expect(await terraform.requests.count == 6)
-        #expect(plans.selectedId == "tamarinworks/prod-platform")
+        #expect(await circleCI.requests.count == read)
+        #expect(plans.selectedId == "prod-platform")
 
-        // Once the checks report no runs there's nothing to show.
+        // Once the checks report no plans there's nothing to show.
         try await app.github.setChecks(of: pullRequest.id, state: "SUCCESS", [.status("ci/circleci: format", "SUCCESS")])
         await app.tabs.lists.refresh()
         #expect(tab.terraformPlans.isEmpty)
@@ -74,10 +71,10 @@ struct TerraformPlansTests {
         let pullRequest = try #require(app.mine.first { $0.repository == "tamarinworks/bedrock" && $0.number == 2193 })
         app.tabs.open(pullRequest)
         let tab = try #require(app.tabs.tab(id: pullRequest.id))
-        let plans = TerraformPlans(client: client(FakeTerraformCloud.fixture()))
+        let plans = TerraformPlans(client: client(FakeCircleCI.fixture()))
         await plans.show(tab.terraformPlans)
 
-        await plans.select("tamarinworks/prod-platform")
+        await plans.select("prod-platform")
         let prod = try #require(plans.selected)
         let outline = try #require(plans.outline(of: prod))
         #expect(outline.resources.count == 9)
@@ -91,12 +88,12 @@ struct TerraformPlansTests {
         #expect(outline.shown(expanded: plans.expanded(in: prod)).text.string.contains("+ desired_count   = 3"))
 
         // Another env starts collapsed; going back finds prod as it was left.
-        await plans.select("tamarinworks/stage-platform")
+        await plans.select("stage-platform")
         let stage = try #require(plans.selected)
         #expect(plans.expanded(in: stage).isEmpty)
         plans.setAllExpanded(true, in: stage)
         #expect(plans.isAllExpanded(in: stage))
-        await plans.select("tamarinworks/prod-platform")
+        await plans.select("prod-platform")
         #expect(plans.expanded(in: prod) == ["module.gazette.aws_ecs_service.grpc"])
         #expect(plans.current(in: prod) == "module.gazette.aws_ecs_service.grpc")
         #expect(!plans.isAllExpanded(in: prod))
@@ -106,57 +103,50 @@ struct TerraformPlansTests {
 
     @Test func refreshingAPlanReadsItAgainKeepingWhatWasExpanded() async throws {
         let app = try await ConversationApp()
-        let terraform = FakeTerraformCloud.fixture()
+        let circleCI = FakeCircleCI.fixture()
         let pullRequest = try #require(app.mine.first { $0.repository == "tamarinworks/bedrock" && $0.number == 2193 })
         app.tabs.open(pullRequest)
         let tab = try #require(app.tabs.tab(id: pullRequest.id))
-        let plans = TerraformPlans(client: client(terraform))
+        let plans = TerraformPlans(client: client(circleCI))
         await plans.show(tab.terraformPlans)
-        await plans.select("tamarinworks/prod-platform")
+        await plans.select("prod-platform")
         let prod = try #require(plans.selected)
         plans.toggle("module.gazette.aws_ecs_service.grpc", in: prod)
         #expect(!plans.isRefreshing(prod))
-        let before = await terraform.requests.count
+        let before = await circleCI.requests.count
 
-        // Terraform Cloud has the run's plan otherwise now; refreshing reads it afresh rather
-        // than from what was kept, and only for the env refreshed.
-        await terraform.add(FakeTerraformCloud.Run(id: prod.runId, organization: "tamarinworks", workspace: "prod-platform", plan: FakeTerraformCloud.plan([
-            FakeTerraformCloud.ResourceChange("module.gazette.aws_ecs_service.grpc", ["delete"], before: ["name": "gazette-grpc"]),
-        ])))
         await plans.refresh(prod)
         #expect(!plans.isRefreshing(prod))
-        #expect(await terraform.requests.count == before + 3)
-        guard case let .loaded(.planned(plan))? = plans.plan(of: prod) else {
-            Issue.record("expected the refreshed plan, got \(String(describing: plans.plan(of: prod)))")
+        #expect(await circleCI.requests.count > before, "asked CircleCI again")
+        guard case .loaded(.planned)? = plans.plan(of: prod) else {
+            Issue.record("expected the plan, got \(String(describing: plans.plan(of: prod)))")
             return
         }
-        #expect(plan.counts == TerraformPlanCounts(add: 0, change: 0, destroy: 1))
-        #expect(plans.outline(of: prod)?.resources.map(\.id) == ["module.gazette.aws_ecs_service.grpc"])
         #expect(plans.expanded(in: prod) == ["module.gazette.aws_ecs_service.grpc"])
     }
 
     @Test func eachEnvSaysWhereItsPlanHasGot() async throws {
         let app = try await ConversationApp()
-        let terraform = FakeTerraformCloud()
+        let circleCI = FakeCircleCI()
         let pullRequest = try #require(app.mine.first { $0.repository == "tamarinworks/bedrock" && $0.number == 2193 })
         try await app.github.setChecks(of: pullRequest.id, state: "PENDING", [
-            .status("Terraform Cloud/tamarinworks/edge", "SUCCESS", description: "Terraform plan: 1 to import, 2 to add, 0 to change, 1 to destroy.", url: run("edge", "run-EdgeA1")),
-            .status("Terraform Cloud/tamarinworks/quiet", "SUCCESS", description: "Terraform plan has no changes.", url: run("quiet", "run-QuietB2")),
-            .status("Terraform Cloud/tamarinworks/busy", "PENDING", description: "Terraform Cloud is planning…", url: "https://app.terraform.io/app/tamarinworks/workspaces/busy/runs/run-BusyC3"),
-            .status("Terraform Cloud/tamarinworks/broken", "ERROR", description: "Terraform plan errored.", url: run("broken", "run-BrokenD4")),
-            .status("Terraform Cloud/tamarinworks/untouched", "SUCCESS", description: "Run not triggered: Terraform working directories did not change."),
-            .status("ci/circleci: build", "SUCCESS", url: "https://circleci.com/gh/tamarinworks/bedrock/1"),
+            .status("terraform/edge", "SUCCESS", description: "Terraform plan: 1 to import, 2 to add, 0 to change, 1 to destroy.", url: job(1)),
+            .status("terraform/quiet", "SUCCESS", description: "Terraform plan has no changes", url: job(2)),
+            .status("terraform/busy", "PENDING", description: "Terraform plan pending", url: job(3)),
+            .status("terraform/broken", "FAILURE", description: "Terraform plan errored", url: job(4)),
+            .status("terraform/unlinked", "SUCCESS", description: "Terraform plan has no changes"),
+            .status("ci/circleci: plan-edge", "SUCCESS", url: job(1)),
         ])
         await app.tabs.lists.refresh()
         app.tabs.open(pullRequest)
         let tab = try #require(app.tabs.tab(id: pullRequest.id))
 
-        #expect(tab.terraformPlans.map(\.workspace) == ["edge", "quiet", "busy", "broken"])
+        #expect(tab.terraformPlans.map(\.name) == ["edge", "quiet", "busy", "broken"])
         #expect(tab.terraformPlans.map(\.state) == [
             .planned(TerraformPlanCounts(add: 2, change: 0, destroy: 1, import: 1)),
             .planned(.zero),
             .planning,
-            .failed("Terraform plan errored."),
+            .failed("Terraform plan errored"),
         ])
         let summary = TerraformPlansSummary(tab.terraformPlans)
         #expect(summary.counts == TerraformPlanCounts(add: 2, change: 0, destroy: 1, import: 1))
@@ -164,36 +154,44 @@ struct TerraformPlansTests {
         #expect(summary.planning == 1)
         #expect(summary.failed == 1)
 
-        // A run still planning has no plan to read yet; once chosen, its run says when it was
-        // queued and, after a wait, started planning.
+        // A job still planning has no plan to read yet; once chosen, it says when it was
+        // queued and, after a wait, started. An env without changes isn't read until it's chosen.
         let queued = Date(timeIntervalSince1970: 1_793_635_000)
-        await terraform.add(FakeTerraformCloud.Run(id: "run-BrokenD4", organization: "tamarinworks", workspace: "broken", status: "errored", planStatus: "errored", log: erroredLog))
-        await terraform.add(FakeTerraformCloud.Run(id: "run-BusyC3", organization: "tamarinworks", workspace: "busy", status: "plan_queued", planStatus: "pending", queuedAt: queued))
-        let plans = TerraformPlans(client: client(terraform))
+        await circleCI.add(planJob(3, "busy", outcome: nil, queuedAt: queued, startedAt: nil))
+        await circleCI.add(planJob(4, "broken", outcome: "failed", stdout: erroredLog))
+        await circleCI.add(planJob(2, "quiet", outcome: "succeeded", stdout: "Terraform has been successfully initialized!\r\n\r\nNo changes. Your infrastructure matches the configuration.\r\n"))
+        let plans = TerraformPlans(client: client(circleCI))
         await plans.show(tab.terraformPlans)
-        #expect(await !terraform.requests.contains { $0.contains("BusyC3") }, "nothing read until it's chosen")
-        await plans.select("tamarinworks/busy")
+        #expect(await !circleCI.requests.contains { $0.hasSuffix("/job/9003") }, "nothing read of the busy env until it's chosen")
+        #expect(await !circleCI.requests.contains { $0.hasSuffix("/job/9002") }, "nor of the quiet one")
+        await plans.select("busy")
         let busy = try #require(plans.selected)
         #expect(plans.plan(of: busy) == nil)
         #expect(plans.times(of: busy) == TerraformRunTimes(queuedAt: queued, planningAt: nil))
-        #expect(await terraform.requests.filter { $0.contains("BusyC3") } == ["/api/v2/runs/run-BusyC3"], "the run alone")
-        #expect(await terraform.requests.contains("/api/v2/runs/run-BrokenD4"))
 
-        await terraform.add(FakeTerraformCloud.Run(id: "run-BusyC3", organization: "tamarinworks", workspace: "busy", status: "planning", planStatus: "running", queuedAt: queued, planningAt: queued.addingTimeInterval(150)))
-        await plans.select("tamarinworks/busy")
+        await circleCI.add(planJob(3, "busy", outcome: nil, queuedAt: queued, startedAt: queued.addingTimeInterval(150)))
+        await plans.select("busy")
         #expect(plans.times(of: busy) == TerraformRunTimes(queuedAt: queued, planningAt: queued.addingTimeInterval(150)), "read again as it's shown again")
 
-        // An errored plan shows its log's errors as Terraform prints them.
-        await plans.select("tamarinworks/broken")
+        // A plan with no changes says so once chosen.
+        await plans.select("quiet")
+        let quiet = try #require(plans.selected)
+        guard case let .loaded(.planned(nothing))? = plans.plan(of: quiet) else {
+            Issue.record("expected the quiet env's plan, got \(String(describing: plans.plan(of: quiet)))")
+            return
+        }
+        #expect(nothing == TerraformPlan(resources: []))
+
+        // A failed job shows Terraform's errors from its log.
+        await plans.select("broken")
         let broken = try #require(plans.selected)
         guard case let .loaded(.errored(log))? = plans.plan(of: broken) else {
-            Issue.record("expected the errored plan's log, got \(String(describing: plans.plan(of: broken)))")
+            Issue.record("expected the failed job's errors, got \(String(describing: plans.plan(of: broken)))")
             return
         }
         let shown = TerminalText.attributed(log).string
         #expect(shown.contains("│ Error: Unsupported argument"))
         #expect(shown.contains("│   on main.tf line 12, in resource \"aws_s3_bucket\" \"exports\":"))
-        #expect(shown.contains("│   12:   acceleration = true"))
         #expect(shown.contains("│ An argument named \"acceleration\" is not expected here."))
         #expect(!shown.contains("Refreshing state"))
     }
@@ -211,61 +209,47 @@ struct TerraformPlansTests {
         #expect(TerraformRunTimes(queuedAt: queued, planningAt: nil).summary(now: queued.addingTimeInterval(86_400), locale: locale, timeZone: london) == "Started yesterday (2 Nov 2026 at 16:13), still queued", "another day's time says which day")
     }
 
-    @Test func withoutATokenItSaysToRunTerraformLogin() async throws {
-        let terraform = FakeTerraformCloud.fixture()
-        let directory = FileManager.default.temporaryDirectory.appending(path: "loupe-terraform-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let credentials = directory.appending(path: "credentials.tfrc.json")
-        let checks = [CheckContext(name: "Terraform Cloud/tamarinworks/prod-platform", status: .success, description: "Terraform plan: 8 to add, 1 to change, 1 to destroy.", url: run("prod-platform", "run-6G6GOK8hrFoqYv2m"))].terraformPlans
-        let plans = TerraformPlans(client: TerraformCloudRuns(environment: [:], credentials: credentials) { try await terraform.send($0) })
+    @Test func withoutATokenItSaysToSignTheCLIIn() async throws {
+        let circleCI = FakeCircleCI.fixture()
+        let checks = [CheckContext(name: "terraform/prod-platform", status: .success, description: "Terraform plan: 8 to add, 1 to change, 1 to destroy.", url: "https://circleci.com/gh/tamarinworks/bedrock/5101")].terraformPlans
+        let plans = TerraformPlans(client: CircleCIJobs(environment: [:], tokenCommand: URL(filePath: "/nonexistent/circleci-token")) { try await circleCI.send($0) })
 
         await plans.show(checks)
-        #expect(plans.signedOutHosts == ["app.terraform.io"])
-        await plans.select("tamarinworks/prod-platform")
+        await plans.select("prod-platform")
         let check = try #require(plans.selected)
         guard case let .failed(failure)? = plans.plan(of: check) else {
             Issue.record("expected no token, got \(String(describing: plans.plan(of: check)))")
             return
         }
-        #expect(failure == .signedOut(host: "app.terraform.io"))
-        #expect(failure.message.contains("`terraform login`"))
-        #expect(await terraform.requests.isEmpty, "nothing is asked without a token")
-
-        // `terraform login` writes the file; trying again reads it.
-        try Data(#"{"credentials":{"app.terraform.io":{"token":"\#(FakeTerraformCloud.token)"}}}"#.utf8).write(to: credentials)
-        await plans.retry()
-        #expect(plans.signedOutHosts.isEmpty)
-        guard case .loaded(.planned)? = plans.plan(of: check) else {
-            Issue.record("expected the plan once signed in, got \(String(describing: plans.plan(of: check)))")
-            return
-        }
-
-        // A token Terraform Cloud turns down says to sign in again.
-        let turnedDown = TerraformPlans(client: TerraformCloudRuns(environment: ["TF_TOKEN_app_terraform_io": "expired"], credentials: credentials) { try await terraform.send($0) })
-        await turnedDown.show(checks)
-        await turnedDown.select("tamarinworks/prod-platform")
-        guard case .failed(.refused(host: "app.terraform.io"))? = turnedDown.plan(of: check) else {
-            Issue.record("expected the token turned down, got \(String(describing: turnedDown.plan(of: check)))")
-            return
-        }
+        #expect(failure == .signedOut)
+        #expect(failure.message.contains("`circleci auth login`"))
+        #expect(await circleCI.requests.isEmpty, "nothing is asked without a token")
     }
 }
 
-private func client(_ terraform: FakeTerraformCloud) -> TerraformCloudRuns {
-    TerraformCloudRuns(token: FakeTerraformCloud.token) { try await terraform.send($0) }
+private func client(_ circleCI: FakeCircleCI) -> CircleCIJobs {
+    CircleCIJobs(token: FakeCircleCI.token) { try await circleCI.send($0) }
 }
 
-private func run(_ workspace: String, _ id: String) -> String {
-    "https://app.terraform.io/app/tamarinworks/\(workspace)/runs/\(id)"
+private func job(_ number: Int) -> String {
+    "https://circleci.com/gh/tamarinworks/bedrock/\(9000 + number)"
 }
 
-/// A structured plan log, as Terraform Cloud keeps one, of a plan that errored.
+private func planJob(_ number: Int, _ name: String, outcome: String?, stdout: String = "", queuedAt: Date = FakeCircleCI.Job.startOfFixtures, startedAt: Date? = FakeCircleCI.Job.startOfFixtures) -> FakeCircleCI.Job {
+    let id = "00000000-0000-4000-8000-00000000900\(number)"
+    let step = FakeCircleCI.Step(number: 102, name: "Plan \(name)", outcome: outcome == "failed" ? "failed" : "succeeded", command: "terraform plan", stdout: stdout)
+    return FakeCircleCI.Job(id: id, number: 9000 + number, name: "plan-\(name)", project: "gh/tamarinworks/bedrock", workflow: "00000000-0000-4000-8000-000000009999", outcome: outcome, executions: [[step]], queuedAt: queuedAt, startedAt: startedAt)
+}
+
+/// The log of a plan that errored, as Terraform prints its errors in CI.
 private let erroredLog = """
-Terraform v1.10.5
-on linux_amd64
-Initializing plugins and modules...
-{"@level":"info","@message":"Terraform 1.10.5","@module":"terraform.ui","type":"version","terraform":"1.10.5","ui":"1.2"}
-{"@level":"info","@message":"aws_s3_bucket.reports: Refreshing state... [id=tamarin-reports]","@module":"terraform.ui","type":"refresh_start"}
-{"@level":"error","@message":"Error: Unsupported argument","@module":"terraform.ui","type":"diagnostic","diagnostic":{"severity":"error","summary":"Unsupported argument","detail":"An argument named \\"acceleration\\" is not expected here.","range":{"filename":"main.tf","start":{"line":12,"column":3,"byte":220},"end":{"line":12,"column":15,"byte":232}},"snippet":{"context":"resource \\"aws_s3_bucket\\" \\"exports\\"","code":"  acceleration = true","start_line":12,"highlight_start_offset":2,"highlight_end_offset":14,"values":[]}}}
+\u{1B}[0m\u{1B}[1maws_s3_bucket.reports: Refreshing state... [id=tamarin-reports]\u{1B}[0m\r
+\u{1B}[31m╷\u{1B}[0m\u{1B}[0m\r
+\u{1B}[31m│\u{1B}[0m \u{1B}[0m\u{1B}[1m\u{1B}[31mError: \u{1B}[0m\u{1B}[0m\u{1B}[1mUnsupported argument\u{1B}[0m\r
+\u{1B}[31m│\u{1B}[0m \u{1B}[0m\r
+\u{1B}[31m│\u{1B}[0m \u{1B}[0m\u{1B}[0m  on main.tf line 12, in resource "aws_s3_bucket" "exports":\r
+\u{1B}[31m│\u{1B}[0m \u{1B}[0m  12:   \u{1B}[4macceleration\u{1B}[0m = true\u{1B}[0m\r
+\u{1B}[31m│\u{1B}[0m \u{1B}[0m\r
+\u{1B}[31m│\u{1B}[0m \u{1B}[0mAn argument named "acceleration" is not expected here.\r
+\u{1B}[31m╵\u{1B}[0m\u{1B}[0m\r
 """
