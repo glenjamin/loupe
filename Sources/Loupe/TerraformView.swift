@@ -144,7 +144,7 @@ struct TerraformPane: View {
                     Text(verbatim: check.name)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    EnvState(check: check, counts: plans.counts(of: check))
+                    EnvState(check: check, counts: plans.counts(of: check), isUnread: plans.couldntRead(check))
                         .font(.caption)
                 }
                 .padding(.vertical, 2)
@@ -174,9 +174,13 @@ struct TerraformPane: View {
 private struct EnvState: View {
     let check: TerraformPlanCheck
     let counts: TerraformPlanCounts?
+    /// Its plan couldn't be read from CircleCI.
+    let isUnread: Bool
 
     var body: some View {
         switch check.state {
+        case .planned where isUnread:
+            Text("Couldn't read the plan").foregroundStyle(.diffDanger)
         case .planned:
             if let counts, counts.hasChanges {
                 CountsText(counts: counts, isOnAccent: false)

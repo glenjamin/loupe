@@ -100,3 +100,11 @@ wait until #terraform-row is not selected
 press ctrl+5
 wait until #terraform-row is selected
 expect ~"stage-platform" in row selected in #terraform-envs
+
+# An env whose plan couldn't be read from CircleCI says so in the list, not only once chosen.
+open tamarinworks/bedrock#2335
+wait settled
+click #terraform-row
+wait until ~"Couldn't read the plan" in #terraform-envs
+expect ~"No changes" in #terraform-envs
+snap terraform-unread

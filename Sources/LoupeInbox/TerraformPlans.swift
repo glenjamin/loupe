@@ -47,6 +47,11 @@ public final class TerraformPlans {
         plans[check.key]
     }
 
+    /// Whether reading the plan from CircleCI failed.
+    public func couldntRead(_ check: TerraformPlanCheck) -> Bool {
+        if case .failed? = plans[check.key] { true } else { false }
+    }
+
     /// What the plan adds, changes and destroys: as its check says, or as its plan says once
     /// read when the check doesn't.
     public func counts(of check: TerraformPlanCheck) -> TerraformPlanCounts? {
