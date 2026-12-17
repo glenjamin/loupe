@@ -66,6 +66,42 @@ struct TerraformPlansTests {
         #expect(tab.shownSection == .conversation)
     }
 
+    @Test func afterAPushTheEarlierCommitsPlansStayUntilTheNewOnesStart() async throws {
+        let app = try await ConversationApp()
+        let pullRequest = try #require(app.mine.first { $0.repository == "tamarinworks/bedrock" && $0.number == 2193 })
+        app.tabs.open(pullRequest)
+        let tab = try #require(app.tabs.tab(id: pullRequest.id))
+        let earlier = tab.terraformPlans
+        #expect(earlier.map(\.name) == ["prod-platform", "stage-platform"])
+        #expect(!tab.areTerraformPlansStale)
+        tab.showTerraform()
+
+        // A push whose CI hasn't yet got to planning keeps the earlier commit's plans, marked.
+        try await app.github.push(to: pullRequest.id)
+        try await app.github.setChecks(of: pullRequest.id, state: "PENDING", [.status("ci/circleci: format", "PENDING", url: job(0))])
+        await app.tabs.lists.refresh()
+        #expect(tab.terraformPlans == earlier)
+        #expect(tab.areTerraformPlansStale)
+        #expect(tab.shownSection == .terraform)
+
+        // Once the new commit's plan jobs report, they're shown in their place.
+        try await app.github.setChecks(of: pullRequest.id, state: "PENDING", [
+            .status("ci/circleci: format", "SUCCESS", url: job(0)),
+            .status("ci/circleci: prod-platform-plan", "PENDING", url: job(1)),
+        ])
+        await app.tabs.lists.refresh()
+        #expect(tab.terraformPlans.map(\.name) == ["prod-platform"])
+        #expect(tab.terraformPlans.map(\.state) == [.planning])
+        #expect(!tab.areTerraformPlansStale)
+
+        // A commit whose CI finishes without planning anything has no plans to show.
+        try await app.github.push(to: pullRequest.id)
+        try await app.github.setChecks(of: pullRequest.id, state: "SUCCESS", [.status("ci/circleci: format", "SUCCESS", url: job(0))])
+        await app.tabs.lists.refresh()
+        #expect(tab.terraformPlans.isEmpty)
+        #expect(tab.shownSection == .conversation)
+    }
+
     @Test func aPlansResourcesStartCollapsedAndEachEnvKeepsWhatWasExpanded() async throws {
         let app = try await ConversationApp()
         let pullRequest = try #require(app.mine.first { $0.repository == "tamarinworks/bedrock" && $0.number == 2193 })

@@ -789,3 +789,7 @@ Until CI posts the `terraform/<env>` statuses everywhere, the plan jobs' own Cir
 ### CircleCI's plan jobs are recognised as `<env>-plan` and `plan-<env>`
 
 CI renamed its plan jobs to put the env first. Both names are read, since a PR whose CI hasn't run since keeps the old one.
+
+### After a push, the earlier commit's Terraform plans stay, marked, until the new ones start
+
+CI only creates the plan jobs once earlier jobs pass, so for a while after each push the head commit reports no plans and the Terraform section vanished. The tab now keeps the last head's plans while the new head's checks are still running without any, marked "earlier commit" in the sidebar row and the pane's bar; once the new head's plan jobs report they replace them, and if its CI finishes without planning there are none. Only what the open tab has seen is kept, so a PR opened mid-push has nothing earlier to show.

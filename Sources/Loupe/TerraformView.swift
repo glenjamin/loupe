@@ -20,9 +20,15 @@ struct TerraformRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Label("Terraform", systemImage: Self.symbol)
                 Label {
-                    SummaryText(summary: summary, isOnAccent: isShown)
-                        .font(.caption)
-                        .lineLimit(1)
+                    HStack(spacing: 4) {
+                        SummaryText(summary: summary, isOnAccent: isShown)
+                        if tab.areTerraformPlansStale {
+                            Text(verbatim: "· earlier commit")
+                                .foregroundStyle(isShown ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.secondary))
+                        }
+                    }
+                    .font(.caption)
+                    .lineLimit(1)
                 } icon: {
                     // Lines the summary up under the title.
                     Image(systemName: Self.symbol).hidden()
@@ -98,6 +104,8 @@ private struct CountsText: View {
 struct TerraformPane: View {
     @Bindable var plans: TerraformPlans
     let checks: [TerraformPlanCheck]
+    /// The plans are an earlier head commit's, as the head's are yet to start.
+    let isStale: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -124,6 +132,13 @@ struct TerraformPane: View {
                 .font(.headline)
             SummaryText(summary: plans.summary(of: checks), isOnAccent: false)
                 .lineLimit(1)
+            if isStale {
+                Label("Earlier commit's plans", systemImage: "clock.arrow.circlepath")
+                    .foregroundStyle(.diffAttention)
+                    .lineLimit(1)
+                    .help("These plans are for a commit since pushed over; the latest commit's plan jobs haven't started yet")
+                    .accessibilityIdentifier("terraform-stale")
+            }
             Spacer(minLength: 8)
             if let check = plans.selected {
                 Button("Open in CircleCI", systemImage: "safari") { openInBrowser(check.url) }

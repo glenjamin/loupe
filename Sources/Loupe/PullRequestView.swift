@@ -51,7 +51,7 @@ struct PullRequestView: View {
                     }
                     let showsTerraform = section == .terraform
                     if let plans = showsTerraform ? TerraformPages.plans(for: tab) : TerraformPages.existingPlans(for: tab) {
-                        KeptPane(isShown: showsTerraform, content: TerraformPane(plans: plans, checks: tab.terraformPlans))
+                        KeptPane(isShown: showsTerraform, content: TerraformPane(plans: plans, checks: tab.terraformPlans, isStale: tab.areTerraformPlansStale))
                     }
                     let showsVisualReview = section == .visualReview
                     if let review = tab.visualReview, let page = showsVisualReview ? VisualReviewPage.page(for: tab) : VisualReviewPage.existingPage(for: tab) {

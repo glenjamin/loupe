@@ -1375,11 +1375,22 @@ public final class PullRequestTab: Identifiable {
         pullRequest.checkContexts.failedCircleCIChecks + pullRequest.mergeCommitCheckContexts.failedCircleCIChecks
     }
 
-    /// The workspaces Terraform Cloud planned the head commit in, whose plans the Terraform
-    /// section shows. A merge commit's runs are applies, which aren't reviewed here.
+    /// The envs CI planned the head commit in, whose plans the Terraform section shows; or,
+    /// while a newer head's CI is still running and hasn't reported plans yet, those of the head
+    /// before it, so the section doesn't vanish on each push. A merge commit's jobs are applies,
+    /// which aren't reviewed here.
     public var terraformPlans: [TerraformPlanCheck] {
-        pullRequest.checkContexts.terraformPlans
+        currentTerraformPlans().checks
     }
+
+    /// Whether the plans shown are an earlier head commit's.
+    public var areTerraformPlansStale: Bool {
+        currentTerraformPlans().isStale
+    }
+
+    /// The last head commit that reported plans, and its plans. Not observed: it only stands in
+    /// for what the head's checks already say.
+    @ObservationIgnored private var lastPlanned: (head: String?, checks: [TerraformPlanCheck])?
 
     /// What's shown beside the sidebar: the section chosen, or the conversation in place of a
     /// visual review the conversation no longer has, of failed jobs that have since passed, or
@@ -1399,7 +1410,7 @@ public final class PullRequestTab: Identifiable {
         conversation?.newActivity(since: conversationSeenUpTo, viewer: viewerLogin) ?? 0
     }
 
-    /// Shows Terraform Cloud's plans in place of the diff or conversation, if there are any.
+    /// Shows the Terraform plans in place of the diff or conversation, if there are any.
     public func showTerraform() {
         if !terraformPlans.isEmpty { section = .terraform }
     }
@@ -2062,4 +2073,17 @@ private func participants(in conversation: Conversation?) -> [Participant] {
     let threads = conversation.threads.flatMap(\.comments).compactMap(\.author)
     let asked = conversation.reviewRequests.filter { $0.kind == .user }.map { Participant(login: $0.login, avatarURL: $0.avatarURL) }
     return asked + conversation.items.compactMap(\.actor) + threads
+}
+
+private extension PullRequestTab {
+    func currentTerraformPlans() -> (checks: [TerraformPlanCheck], isStale: Bool) {
+        let head = pullRequest.checkContexts.terraformPlans
+        if !head.isEmpty {
+            lastPlanned = (pullRequest.headRefOid, head)
+            return (head, false)
+        }
+        let isRunning = [nil, .pending, .expected].contains(pullRequest.checks)
+        guard let lastPlanned, lastPlanned.head != pullRequest.headRefOid, isRunning else { return ([], false) }
+        return (lastPlanned.checks, true)
+    }
 }
