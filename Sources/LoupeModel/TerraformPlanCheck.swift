@@ -2,7 +2,8 @@ import Foundation
 
 /// A CI job planning one Terraform root module ("env"), as a check reports it: a commit status
 /// named `terraform/<env>`, whose description gives the plan's counts in Terraform Cloud's
-/// words, or CircleCI's own `ci/circleci: plan-<env>`, which gives none, linking the CircleCI
+/// words, or CircleCI's own `ci/circleci: <env>-plan` (formerly `plan-<env>`), which gives none,
+/// linking the CircleCI
 /// job whose log holds the plan.
 public struct TerraformPlanCheck: Sendable, Hashable, Identifiable {
     public var name: String
@@ -125,13 +126,14 @@ public struct TerraformPlansSummary: Sendable, Hashable {
 
 extension [CheckContext] {
     /// The checks reporting Terraform plans run on CircleCI, in GitHub's order: those named
-    /// `terraform/<env>`, or CircleCI's own `ci/circleci: plan-<env>` for an env with no such
-    /// check, whose links lead to a CircleCI job.
+    /// `terraform/<env>`, or CircleCI's own `ci/circleci: <env>-plan` or `plan-<env>` for an env
+    /// with no such check, whose links lead to a CircleCI job.
     public var terraformPlans: [TerraformPlanCheck] {
-        let named = Set(compactMap { $0.terraformPlan(prefix: "terraform/", describesPlan: true)?.name.lowercased() })
+        let named = Set(compactMap { $0.terraformPlan(env: $0.env(prefix: "terraform/"), describesPlan: true)?.name.lowercased() })
         return compactMap { context in
-            if let plan = context.terraformPlan(prefix: "terraform/", describesPlan: true) { return plan }
-            guard let plan = context.terraformPlan(prefix: "ci/circleci: plan-", describesPlan: false),
+            if let plan = context.terraformPlan(env: context.env(prefix: "terraform/"), describesPlan: true) { return plan }
+            let job = context.env(prefix: "ci/circleci: ", suffix: "-plan") ?? context.env(prefix: "ci/circleci: plan-")
+            guard let plan = context.terraformPlan(env: job, describesPlan: false),
                   !named.contains(plan.name.lowercased()) else { return nil }
             return plan
         }
@@ -139,18 +141,24 @@ extension [CheckContext] {
 }
 
 private extension CheckContext {
-    /// The plan this check reports if its name is `prefix` then the env's. CircleCI's own
-    /// statuses describe the job in words that say nothing of the plan, so those are dropped.
-    func terraformPlan(prefix: String, describesPlan: Bool) -> TerraformPlanCheck? {
-        guard name.lowercased().hasPrefix(prefix), name.count > prefix.count,
-              let string = url, let url = URL(string: string), let link = CircleCIJobLink(url: string) else { return nil }
+    /// The env named between `prefix` and `suffix` in the check's name, if it's named so.
+    func env(prefix: String, suffix: String = "") -> String? {
+        let lowered = name.lowercased()
+        guard lowered.hasPrefix(prefix), lowered.hasSuffix(suffix), name.count > prefix.count + suffix.count else { return nil }
+        return String(name.dropFirst(prefix.count).dropLast(suffix.count))
+    }
+
+    /// The plan this check reports of `env`. CircleCI's own statuses describe the job in words
+    /// that say nothing of the plan, so those are dropped.
+    func terraformPlan(env: String?, describesPlan: Bool) -> TerraformPlanCheck? {
+        guard let env, let string = url, let url = URL(string: string), let link = CircleCIJobLink(url: string) else { return nil }
         let words = describesPlan ? description : nil
         let state: TerraformPlanCheck.State = switch status {
         case .pending: .planning
         case .failure, .neutral: .failed(words)
         case .success: .planned(words.flatMap(TerraformPlanCounts.init(checkDescription:)))
         }
-        return TerraformPlanCheck(name: String(name.dropFirst(prefix.count)), link: link, url: url, state: state)
+        return TerraformPlanCheck(name: env, link: link, url: url, state: state)
     }
 }
 

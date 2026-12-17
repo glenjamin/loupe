@@ -202,16 +202,16 @@ struct TerraformPlansTests {
         let pullRequest = try #require(app.mine.first { $0.repository == "tamarinworks/bedrock" && $0.number == 2193 })
         try await app.github.setChecks(of: pullRequest.id, state: "PENDING", [
             .status("ci/circleci: format", "SUCCESS", description: "Your tests passed on CircleCI!", url: job(0)),
-            .status("ci/circleci: plan-quiet", "SUCCESS", description: "Your tests passed on CircleCI!", url: job(2)),
-            .status("ci/circleci: plan-prod-platform", "SUCCESS", description: "Your tests passed on CircleCI!", url: "https://circleci.com/gh/tamarinworks/bedrock/5101"),
-            .status("ci/circleci: plan-stage-platform", "PENDING", description: "CircleCI is running your tests", url: "https://circleci.com/gh/tamarinworks/bedrock/5102"),
+            .status("ci/circleci: quiet-plan", "SUCCESS", description: "Your tests passed on CircleCI!", url: job(2)),
+            .status("ci/circleci: prod-platform-plan", "SUCCESS", description: "Your tests passed on CircleCI!", url: "https://circleci.com/gh/tamarinworks/bedrock/5101"),
+            .status("ci/circleci: stage-platform-plan", "PENDING", description: "CircleCI is running your tests", url: "https://circleci.com/gh/tamarinworks/bedrock/5102"),
             .status("ci/circleci: plan-edge", "FAILURE", description: "Your tests failed on CircleCI", url: job(4)),
         ])
         await app.tabs.lists.refresh()
         app.tabs.open(pullRequest)
         let tab = try #require(app.tabs.tab(id: pullRequest.id))
 
-        // Their words say nothing of the plan, so a planned env's counts wait for its plan.
+        // Jobs named either way round are read. Their words say nothing of the plan, so a planned env's counts wait for its plan.
         #expect(tab.terraformPlans.map(\.name) == ["quiet", "prod-platform", "stage-platform", "edge"])
         #expect(tab.terraformPlans.map(\.state) == [.planned(nil), .planned(nil), .planning, .failed(nil)])
         let circleCI = FakeCircleCI.fixture()
@@ -235,7 +235,7 @@ struct TerraformPlansTests {
         var contexts: [CheckContext] = []
         for number in 1...9 {
             await circleCI.add(planJob(number, "env\(number)", outcome: "succeeded", stdout: "No changes. Your infrastructure matches the configuration.\r\n"))
-            contexts.append(CheckContext(name: "ci/circleci: plan-env\(number)", status: .success, description: "Your tests passed on CircleCI!", url: job(number)))
+            contexts.append(CheckContext(name: "ci/circleci: env\(number)-plan", status: .success, description: "Your tests passed on CircleCI!", url: job(number)))
         }
         await circleCI.limitRate(for: 3)
         let gauge = InFlight()

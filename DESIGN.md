@@ -785,3 +785,7 @@ Terraform Cloud is no longer used: CI plans each root module ("env") as a Circle
 ### CircleCI's own `ci/circleci: plan-<env>` statuses count as plans too
 
 Until CI posts the `terraform/<env>` statuses everywhere, the plan jobs' own CircleCI statuses list their envs too, for any env without a `terraform/` status, so the pane works on today's PRs and the fallback can be dropped later without touching the rest. Their words are CircleCI's ("Your tests passed on CircleCI!") and say nothing of the plan, so every planned env's plan is read when the PR is shown rather than only those with changes, and the env list and sidebar take their counts from the plans as they arrive.
+
+### CircleCI's plan jobs are recognised as `<env>-plan` and `plan-<env>`
+
+CI renamed its plan jobs to put the env first. Both names are read, since a PR whose CI hasn't run since keeps the old one.
