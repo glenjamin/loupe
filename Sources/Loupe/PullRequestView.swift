@@ -11,7 +11,7 @@ struct PullRequestView: View {
     @Bindable var tab: PullRequestTab
 
     var body: some View {
-        let pullRequest = tab.pullRequest
+        let pullRequest = tab.shownPullRequest
         VStack(spacing: 0) {
             PullRequestHeader(pullRequest: pullRequest, tab: tab)
             Divider()

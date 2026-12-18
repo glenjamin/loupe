@@ -12,7 +12,7 @@ struct MergeBox: View {
     let readiness: MergeReadiness
 
     var body: some View {
-        let pullRequest = tab.pullRequest
+        let pullRequest = tab.shownPullRequest
         VStack(spacing: 2) {
             HStack(spacing: 6) {
                 if tab.isMerging {
@@ -110,7 +110,7 @@ struct MergeLink: View {
                 Button("Merge") { tab.isConfirmingMerge = true }
                     .buttonStyle(.link)
                     .disabled(readiness != .ready)
-                    .help(readiness.help(tab.pullRequest))
+                    .help(readiness.help(tab.shownPullRequest))
                     .accessibilityIdentifier("merge-link")
             }
         }
@@ -258,7 +258,7 @@ private struct MergeConfirmation: ViewModifier {
     @Bindable var tab: PullRequestTab
 
     func body(content: Content) -> some View {
-        let pullRequest = tab.pullRequest
+        let pullRequest = tab.shownPullRequest
         content.alert(Text(verbatim: "Merge \(pullRequest.headRefName) into \(pullRequest.baseRefName)?"), isPresented: $tab.isConfirmingMerge) {
             Button("Merge") { Task { await tab.merge() } }
             Button("Cancel", role: .cancel) {}

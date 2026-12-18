@@ -69,6 +69,7 @@ struct MergeTests {
         // Once it's merged, the PR above is the bottom and can be merged.
         try await app.github.merge(bottom)
         await app.tabs.lists.refresh()
+        try await app.delay.elapse(untilShowing: tab)
         #expect(tab.mergeFirst == nil)
         #expect(tab.mergeReadiness == .ready)
     }
@@ -223,6 +224,8 @@ struct MergeTests {
         try await app.github.edit(pullRequest.id) { $0.reviewDecision = "APPROVED" }
         try await app.github.setMergeState(of: pullRequest.id, "CLEAN")
         _ = await app.tabs.watchForChanges()
+        #expect(tab.mergeReadiness == .blocked(.notApproved), "not until the conversation shows the approval")
+        try await app.delay.elapse(untilShowing: tab)
 
         #expect(tab.mergeReadiness == .ready)
         #expect(await app.github.statusLookups.last == [pullRequest.id], "only the open PR, not the lists")
@@ -308,8 +311,9 @@ struct MergeTests {
         #expect(tab.pullRequest.state == .open)
         #expect(tab.mergeReadiness == .ready)
 
-        // Once the new head is looked up, merging it goes through and clears the reason.
+        // Once the new head is looked up and shown, merging it goes through and clears the reason.
         await app.tabs.lists.refresh()
+        try await app.delay.elapse(untilShowing: tab)
         await tab.merge()
         #expect(tab.mergeError == nil)
         #expect(tab.pullRequest.state == .merged)
@@ -411,6 +415,7 @@ struct MergeTests {
         try await app.github.edit(pullRequest.id) { $0.reviewDecision = "APPROVED" }
         try await app.github.setMergeState(of: pullRequest.id, "CLEAN")
         await app.tabs.lists.refresh()
+        try await app.delay.elapse(untilShowing: tab)
         #expect(tab.approvedMergeReadiness == .ready)
 
         await tab.merge()
@@ -490,8 +495,10 @@ private struct MergeApp {
         }
     }
 
-    /// Opens the PR's tab and lets it learn who the viewer is.
+    /// Opens the PR's tab, as the lists have it after the test's changes on GitHub, and lets it
+    /// learn who the viewer is.
     func open(_ pullRequest: PullRequestSummary) async throws -> PullRequestTab {
+        await tabs.lists.refresh()
         try await conversation.conversations.add(pullRequest.id)
         tabs.open(pullRequest)
         let tab = try #require(tabs.tab(id: pullRequest.id))

@@ -190,6 +190,9 @@ public final class PullRequestTab: Identifiable {
     /// The PR as it was when its conversation and viewed states were last asked for, to tell
     /// when GitHub has more. Nil until they're first asked for.
     private var followed: PullRequestSummary?
+    /// The PR as it was when the conversation last caught up with it, which the PR view shows
+    /// until the conversation catches up with newer activity. Nil until it's first fetched.
+    private var caughtUp: PullRequestSummary?
     /// Waiting for a burst of changes to settle, then fetching them.
     private var following: Task<Void, Never>?
     /// Waits out the settling delay; tests pass one they control.
@@ -287,6 +290,16 @@ public final class PullRequestTab: Identifiable {
         lists.pullRequest(id: id) ?? opened
     }
 
+    /// The PR as the view shows it: as of the lists' last refresh, unless that has activity the
+    /// conversation hasn't caught up with yet, when it's as it was when the conversation last
+    /// did. So the header and Merge change along with the comments that explain them, rather
+    /// than an approval or a state showing before what came with it.
+    public var shownPullRequest: PullRequestSummary {
+        let stored = pullRequest
+        guard let caughtUp, !stored.hasSameActivity(as: caughtUp) else { return stored }
+        return caughtUp
+    }
+
     /// Opens the PR a link in this one names, in its own tab, returning once it's shown or its
     /// tab says why it can't be.
     public func open(_ link: PullRequestLink) async {
@@ -345,6 +358,7 @@ public final class PullRequestTab: Identifiable {
         let pullRequest = pullRequest
         seen = pullRequest
         followed = pullRequest
+        caughtUp = pullRequest
         let task = Task {
             async let viewed: Void = refreshViewedStates()
             async let conversation: Void = refreshConversation()
@@ -1304,7 +1318,8 @@ public final class PullRequestTab: Identifiable {
     /// then looks it up again so it shows as merged everywhere, its merge commit's checks
     /// included. A refusal is kept to show.
     public func merge() async {
-        let pullRequest = pullRequest
+        // What Merge showed, so commits pushed since aren't merged unseen.
+        let pullRequest = shownPullRequest
         guard isReadyToMerge, let head = pullRequest.headRefOid else { return }
         isMerging = true
         defer { isMerging = false }
@@ -1328,6 +1343,7 @@ public final class PullRequestTab: Identifiable {
         } catch {
             log("Couldn't look up \(title) after merging it: \(error.localizedDescription)")
         }
+        await catchUpShown()
     }
 
     /// Moves the PR off a base branch that's since been merged onto the branch it merged into,
@@ -1350,6 +1366,7 @@ public final class PullRequestTab: Identifiable {
         } catch {
             log("Couldn't look up \(title) after changing its base: \(error.localizedDescription)")
         }
+        await catchUpShown()
     }
 
     /// Takes the draft out of draft on GitHub, then looks it up again, merge state included, so
@@ -1371,6 +1388,7 @@ public final class PullRequestTab: Identifiable {
         } catch {
             log("Couldn't look up \(title) after marking it ready for review: \(error.localizedDescription)")
         }
+        await catchUpShown()
     }
 
     /// GitHub merges a PR in one of its stacks only in the background, and merges every open PR
@@ -1541,6 +1559,7 @@ public final class PullRequestTab: Identifiable {
     /// approved, and nothing has been pushed since its latest approval, so what's left to read
     /// is the end, where it was approved.
     public var opensConversationAtEnd: Bool {
+        let pullRequest = shownPullRequest
         guard pullRequest.state == .open, pullRequest.reviewDecision == .approved, let items = conversation?.items,
               let approval = items.lastIndex(where: { if case .review(.approved, _, _) = $0.event { true } else { false } })
         else { return false }
@@ -1649,11 +1668,13 @@ public final class PullRequestTab: Identifiable {
 
     private func followActivity() async {
         if loading == nil, hasUnfollowedActivity {
-            followed = pullRequest
+            let target = pullRequest
+            followed = target
             async let viewed: Void = refreshViewedStates()
             async let conversation: Void = refreshConversation()
             await viewed
             await conversation
+            caughtUp = target
         }
         following = nil
         // Anything stored while this was fetching.
@@ -1664,6 +1685,15 @@ public final class PullRequestTab: Identifiable {
     private var hasUnfollowedActivity: Bool {
         guard let followed else { return false }
         return !pullRequest.hasSameActivity(as: followed)
+    }
+
+    /// Fetches the conversation at once after the viewer's own change to the PR, rather than
+    /// after the usual settling delay, so the view shows the change without waiting.
+    private func catchUpShown() async {
+        let target = pullRequest
+        guard let caughtUp, !target.hasSameActivity(as: caughtUp) else { return }
+        await refreshConversation()
+        self.caughtUp = target
     }
 
     /// How long a change waits for others before it's fetched.
@@ -1740,6 +1770,7 @@ public final class PullRequestTab: Identifiable {
     }
 
     private var readinessToMerge: MergeReadiness? {
+        let pullRequest = shownPullRequest
         guard let readiness = MergeReadiness(pullRequest) else { return nil }
         guard readiness != .draft else { return readiness }
         if let bottom = lists.stacks.bottom(under: pullRequest) {

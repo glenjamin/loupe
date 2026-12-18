@@ -31,6 +31,7 @@ struct ConversationTests {
 
         try await app.github.edit(pullRequest.id) { $0.reviewDecision = "CHANGES_REQUESTED" }
         await app.tabs.lists.refresh()
+        try await app.delay.elapse(untilShowing: tab)
         #expect(!tab.opensConversationAtEnd, "an approval no longer stands")
     }
 
@@ -293,6 +294,16 @@ final class ManualDelay {
         let ended = sleepers
         sleepers = []
         for sleeper in ended { sleeper.resume() }
+    }
+
+    /// Elapses each wait until `tab` shows its PR as the lists have it, the conversation having
+    /// caught up with its activity.
+    func elapse(untilShowing tab: PullRequestTab) async throws {
+        try await until {
+            if tab.shownPullRequest == tab.pullRequest, tab.isConversationSettled { return true }
+            elapse()
+            return false
+        }
     }
 
     /// Whether something is waiting on the delay.

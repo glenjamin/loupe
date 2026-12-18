@@ -853,6 +853,34 @@ struct TabsTests {
         #expect(tab.pendingChange == .newCommits)
     }
 
+    @Test func theViewShowsNewActivityOnlyOnceItsConversationHasArrived() async throws {
+        let repo = try await FakeRepository()
+        let app = try await App()
+        let (pullRequest, tab, _) = try await app.openDiffed(in: repo)
+        let before = tab.shownPullRequest.reviewDecision
+        #expect(before != .approved)
+
+        await app.conversations.comment("<p>Looks good, one nit</p>", on: pullRequest.id, by: "reviewer")
+        try await app.github.edit(pullRequest.id) { $0.comments.totalCount += 1; $0.reviewDecision = "APPROVED" }
+        _ = await app.tabs.watchForChanges()
+        #expect(tab.pullRequest.reviewDecision == .approved)
+        #expect(tab.shownPullRequest.reviewDecision == before, "not before the comment that came with it")
+
+        await app.conversations.hold(.conversation)
+        try await app.delay.untilWaiting()
+        app.delay.elapse()
+        await app.conversations.arrival(of: .conversation)
+        #expect(tab.shownPullRequest.reviewDecision == before, "nor while it's on its way")
+        await app.conversations.release(.conversation)
+        try await until { tab.isConversationSettled && tab.shownPullRequest.reviewDecision == .approved }
+        #expect(tab.conversation?.items.last?.event == .comment(bodyHTML: "<p>Looks good, one nit</p>", isMinimized: false))
+
+        // Checks alone bring no conversation to wait for.
+        try await app.github.setChecks(of: pullRequest.id, state: "FAILURE", [.status("ci/circleci: test", "FAILURE")])
+        try await app.tabs.lists.checkStatuses(of: [pullRequest.id])
+        #expect(tab.shownPullRequest.checks == .failure)
+    }
+
     @Test func aBurstOfChangesIsFetchedOnce() async throws {
         let repo = try await FakeRepository()
         let app = try await App()
@@ -995,7 +1023,11 @@ struct TabsTests {
         try await until { app.showDelay.sleeps.count == 2 }
         app.showDelay.elapse()
 
-        try await until { tab.mergeReadiness == .ready }
+        // Shown once the conversation has caught up with the approval.
+        try await until {
+            app.delay.elapse()
+            return tab.mergeReadiness == .ready
+        }
         #expect(await app.github.statusLookups.last == [pullRequest.id], "only the shown PR, not the lists")
     }
 
