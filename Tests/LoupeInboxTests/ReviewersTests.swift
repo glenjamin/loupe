@@ -167,6 +167,42 @@ struct ReviewersTests {
         #expect(try app.relaunch().lists.pullRequest(id: pullRequest.id)?.requestedReviewers == [.user(login: "kit-vance")])
     }
 
+    @Test func thePickerTicksAndUnticksAndTellsGitHubOnlyOnceItCloses() async throws {
+        let app = try await ConversationApp()
+        let pullRequest = app.mine[0]
+        try await app.conversations.add(pullRequest.id, number: pullRequest.number)
+        app.tabs.open(pullRequest)
+        let tab = try #require(app.tabs.tab(id: pullRequest.id))
+        await tab.load()
+        let kit = try #require(try await candidates(of: tab, matching: "vance").first)
+        let devs = try #require(try await candidates(of: tab, matching: "devs").first)
+        // pat-barrow was asked on github.com.
+        let pat = try #require(tab.requestedReviewers(matching: "barrow").first)
+
+        tab.isAskingReviewers = true
+        tab.toggleReviewerChoice(kit)
+        tab.toggleReviewerChoice(pat)
+        tab.toggleReviewerChoice(devs)
+        tab.toggleReviewerChoice(devs)
+        #expect(tab.isTicked(kit))
+        #expect(!tab.isTicked(pat))
+        #expect(!tab.isTicked(devs), "choosing again takes the choice back")
+        #expect(tab.reviewers?.map(\.reviewer.login) == ["pat-barrow"], "nothing changes until the picker closes")
+        #expect(await app.conversations.reviewRequestsReceived.isEmpty)
+        #expect(await app.conversations.reviewRequestRemovalsReceived.isEmpty)
+
+        tab.isAskingReviewers = false
+        try await until { await app.conversations.reviewRequestRemovalsReceived.count == 1 && tab.reviewers?.map(\.reviewer.login) == ["kit-vance"] }
+        #expect(await app.conversations.reviewRequestsReceived == [
+            .init(pullRequestId: pullRequest.id, userIds: ["MDQ6VXNlcjM2MjE2NA=="], teamIds: [], union: true),
+        ])
+        #expect(await app.conversations.reviewRequestRemovalsReceived == [
+            .init(repository: pullRequest.repository, number: pullRequest.number, reviewers: ["pat-barrow"], teamReviewers: []),
+        ])
+        #expect(tab.reviewerChoices.isEmpty)
+        #expect(tab.isTicked(kit) && !tab.isTicked(pat))
+    }
+
     @Test func aFetchLandingWhileAnotherReviewerChangeIsOnItsWayLeavesThatChangeShown() async throws {
         let app = try await ConversationApp()
         let pullRequest = app.mine[0]

@@ -1,6 +1,6 @@
 # The Reviewers picker on one of the viewer's own PRs: ↓ and ↑ move its highlight with the focus
-# kept in the search field, Esc closes it, and Return asks the highlighted person, which a
-# snapshot run refuses before it reaches GitHub.
+# kept in the search field, Esc closes it, and Return ticks the highlighted person, who is asked
+# once the picker closes, which a snapshot run refuses before it reaches GitHub.
 wait settled
 open tamarinworks/gazette#272
 wait settled
@@ -28,7 +28,12 @@ click button "Reviewers"
 wait until #reviewer-choice in #reviewer-picker
 press down until #reviewer-choice selected in #reviewer-picker has no value "Requested"
 press return
-wait until text ~"Blocked in snapshot run" in #reviewer-picker
+expect #reviewer-choice selected in #reviewer-picker has value "Requested"
+expect-no-request requestReviews
+press esc
+wait until #reviewer-picker missing
+wait until #reviewer-request-error
+expect #reviewer-request-error has label ~"Blocked in snapshot run"
 expect-request requestReviews
 expect-no-request requested_reviewers
 snap reviewer-blocked

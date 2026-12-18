@@ -793,3 +793,7 @@ CI renamed its plan jobs to put the env first. Both names are read, since a PR w
 ### After a push, the earlier commit's Terraform plans stay, marked, until the new ones start
 
 CI only creates the plan jobs once earlier jobs pass, so for a while after each push the head commit reports no plans and the Terraform section vanished. The tab now keeps the last head's plans while the new head's checks are still running without any, marked "earlier commit" in the sidebar row and the pane's bar; once the new head's plan jobs report they replace them, and if its CI finishes without planning there are none. Only what the open tab has seen is kept, so a PR opened mid-push has nothing earlier to show.
+
+### The Reviewers picker sends its ticks once it closes
+
+Ticking or unticking someone in the picker used to ask or withdraw them at once, so a slip, or ticking someone on the way to someone else, notified them. Now choosing someone only ticks or unticks them in the picker, and choosing them again takes it back; what changed is sent as the picker closes, however it closes. A refusal then shows as the warning beside the Reviewers button, as the picker is gone. The re-request button on a reviewer in the header still asks at once, as it is a single deliberate click.

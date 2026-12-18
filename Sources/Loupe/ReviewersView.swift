@@ -16,6 +16,8 @@ struct ReviewersBlock: View {
                 Image(systemName: "exclamationmark.triangle")
                     .foregroundStyle(.diffDanger)
                     .help(error)
+                    .accessibilityLabel(error)
+                    .accessibilityIdentifier("reviewer-request-error")
             }
             if !reviewers.isEmpty {
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 3) {
@@ -114,9 +116,8 @@ private struct ReviewerRow: View {
 }
 
 /// Filters the people and teams who could review as the viewer types, the search field focused
-/// on opening and those already asked first and ticked, as on github.com. Choosing someone asks
-/// them, or withdraws the request of someone ticked, ticking or unticking them where they are,
-/// and says here if GitHub refuses.
+/// on opening and those already asked first and ticked, as on github.com. Choosing someone
+/// ticks or unticks them where they are; GitHub hears of it once the picker closes.
 private struct RequestReviewPopover: View {
     let tab: PullRequestTab
     @State private var text = ""
@@ -131,8 +132,7 @@ private struct RequestReviewPopover: View {
     var body: some View {
         let requested = tab.requestedReviewers(matching: text)
         let candidates = tab.reviewerCandidates(matching: text)
-        let choices = inPlace(requested.map { Choice(reviewer: $0, isRequested: true) }
-            + (candidates ?? []).map { Choice(reviewer: $0, isRequested: false) })
+        let choices = inPlace((requested + (candidates ?? [])).map { Choice(reviewer: $0, isRequested: tab.isTicked($0)) })
         VStack(alignment: .leading, spacing: 8) {
             TextField("Search people and teams", text: $text)
                 .textFieldStyle(.roundedBorder)
@@ -212,19 +212,13 @@ private struct RequestReviewPopover: View {
         }
     }
 
-    /// Asks a reviewer, or withdraws the request of one already asked.
+    /// Ticks a reviewer, or unticks one ticked.
     private func choose(_ choice: Choice) {
         if placed == nil {
             let requested = tab.requestedReviewers(matching: text).map(\.id)
             placed = requested + (tab.reviewerCandidates(matching: text) ?? []).map(\.id)
         }
-        Task {
-            if choice.isRequested {
-                await tab.removeReviewRequest(from: choice.reviewer)
-            } else {
-                await tab.requestReview(from: choice.reviewer)
-            }
-        }
+        tab.toggleReviewerChoice(choice.reviewer)
     }
 
     /// `choices` in the order they were placed in, if they have been, anyone new after them.

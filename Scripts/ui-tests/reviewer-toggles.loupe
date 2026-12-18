@@ -1,7 +1,6 @@
-# Clicking one row of the Reviewers picker after another, as fast as the run can, asks or
-# withdraws the person each click lands on, and leaves every row where it was. A snapshot run
-# refuses each write before it reaches GitHub, so each is undone at once and says so; the
-# tests cover writes that are still on their way.
+# Clicking one row of the Reviewers picker after another ticks or unticks the person each click
+# lands on, and leaves every row where it was. Nothing reaches GitHub until the picker closes,
+# when a snapshot run refuses each write, undoes it and says so beside the Reviewers button.
 wait settled
 open tamarinworks/gazette#272
 wait settled
@@ -12,18 +11,22 @@ expect #reviewer-choice 3 in #reviewer-picker has label "jules-hollis, Jules Hol
 expect #reviewer-choice 4 in #reviewer-picker has label "tam-fairweather, Tam Fairweather"
 
 click #reviewer-choice 3 in #reviewer-picker
-wait until text ~"ask jules-hollis" in #reviewer-picker
 click #reviewer-choice 4 in #reviewer-picker
-wait until text ~"ask tam-fairweather" in #reviewer-picker
 click #reviewer-choice 1 in #reviewer-picker
-wait until text ~"remove pat-barrow" in #reviewer-picker
-expect-request requestReviews
-expect-request requested_reviewers
 
 expect #reviewer-choice 1 in #reviewer-picker has label "pat-barrow, Pat Barrow"
-expect #reviewer-choice 1 in #reviewer-picker has value "Requested"
+expect #reviewer-choice 1 in #reviewer-picker has no value "Requested"
 expect #reviewer-choice 3 in #reviewer-picker has label "jules-hollis, Jules Hollis"
-expect #reviewer-choice 3 in #reviewer-picker has no value "Requested"
+expect #reviewer-choice 3 in #reviewer-picker has value "Requested"
 expect #reviewer-choice 4 in #reviewer-picker has label "tam-fairweather, Tam Fairweather"
+expect #reviewer-choice 4 in #reviewer-picker has value "Requested"
 expect #reviewer-choice in #reviewer-picker count 8
+expect-no-request requestReviews
+expect-no-request requested_reviewers
 snap reviewer-toggles #reviewer-picker
+
+press esc
+wait until #reviewer-picker missing
+wait until #reviewer-request-error
+expect-request requestReviews
+expect-request requested_reviewers

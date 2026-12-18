@@ -107,8 +107,15 @@ public final class PullRequestTab: Identifiable {
     public private(set) var renameError: String?
     /// Whether Merge is asking to be confirmed.
     public var isConfirmingMerge = false
-    /// Whether the picker of reviewers to ask is open.
-    public var isAskingReviewers = false
+    /// Whether the picker of reviewers to ask is open. Who was ticked or unticked in it is
+    /// sent to GitHub as it closes, so changing one's mind there costs nothing.
+    public var isAskingReviewers = false {
+        didSet {
+            if oldValue, !isAskingReviewers { Task { await sendReviewerChoices() } }
+        }
+    }
+    /// Those ticked or unticked in the open picker, in the order chosen, not yet sent.
+    public private(set) var reviewerChoices: [ReviewerChoice] = []
     /// The unchanged lines revealed around each file's hunks.
     public let contextExpansions: ContextExpansions
     /// What's been opened up among the review threads.
@@ -1152,6 +1159,22 @@ public final class PullRequestTab: Identifiable {
         }
     }
 
+    /// Whether `reviewer` shows ticked in the picker: asked, or ticked there, and not unticked.
+    public func isTicked(_ reviewer: Reviewer) -> Bool {
+        reviewerChoices.last { $0.reviewer.id == reviewer.id }?.asks
+            ?? conversation?.reviewRequests.contains { $0.id == reviewer.id } == true
+    }
+
+    /// Ticks `reviewer` in the picker, or unticks them, to send once it closes. Choosing them
+    /// again takes the choice back.
+    public func toggleReviewerChoice(_ reviewer: Reviewer) {
+        if let index = reviewerChoices.firstIndex(where: { $0.reviewer.id == reviewer.id }) {
+            reviewerChoices.remove(at: index)
+        } else {
+            reviewerChoices.append(ReviewerChoice(reviewer: reviewer, asks: !isTicked(reviewer)))
+        }
+    }
+
     /// Whether GitHub suggests `reviewer` for this PR.
     public func isSuggestedReviewer(_ reviewer: Reviewer) -> Bool {
         suggestedReviewers?.contains { $0.id == reviewer.id } == true
@@ -1163,9 +1186,13 @@ public final class PullRequestTab: Identifiable {
     /// they were made. An accepted request is kept in the history that orders the candidates,
     /// and the PR's row in the lists names them at once.
     public func requestReview(from reviewer: Reviewer) async {
+        reviewRequestError = nil
+        await ask(reviewer)
+    }
+
+    private func ask(_ reviewer: Reviewer) async {
         if conversation?.reviewRequests.contains(where: { $0.id == reviewer.id }) == true { return }
         let change = make(.reviewRequest(reviewer, asked: true))
-        reviewRequestError = nil
         let accepted = await inTurn(for: reviewer) { [self] in
             do {
                 try await client.requestReviews(from: [reviewer], onPullRequest: id)
@@ -1191,9 +1218,13 @@ public final class PullRequestTab: Identifiable {
     /// asking does, and put back if GitHub refuses; once it agrees the conversation is fetched
     /// again and the PR's row stops naming them.
     public func removeReviewRequest(from reviewer: Reviewer) async {
+        reviewRequestError = nil
+        await withdraw(reviewer)
+    }
+
+    private func withdraw(_ reviewer: Reviewer) async {
         guard conversation?.reviewRequests.contains(where: { $0.id == reviewer.id }) == true else { return }
         let change = make(.reviewRequest(reviewer, asked: false))
-        reviewRequestError = nil
         let accepted = await inTurn(for: reviewer) { [self] in
             do {
                 try await client.removeReviewRequests(from: [reviewer], repository: pullRequest.repository, number: pullRequest.number)
@@ -1211,6 +1242,19 @@ public final class PullRequestTab: Identifiable {
             return true
         }
         if accepted { await refreshConversation() }
+    }
+
+    /// Sends what was ticked and unticked in the picker, all at once, as asking or withdrawing
+    /// each does. Any refusal is said beside the Reviewers button.
+    func sendReviewerChoices() async {
+        let choices = reviewerChoices
+        reviewerChoices = []
+        guard !choices.isEmpty else { return }
+        reviewRequestError = nil
+        let sending = choices.map { choice in
+            Task { choice.asks ? await ask(choice.reviewer) : await withdraw(choice.reviewer) }
+        }
+        for task in sending { await task.value }
     }
 
     /// Runs `work` once the changes to `reviewer` made before it have had GitHub's answer.
@@ -1863,6 +1907,12 @@ public final class PullRequestTab: Identifiable {
 
 /// How an open PR has changed on GitHub since its diff was produced, in a way that waits for
 /// the reviewer to reload.
+/// Someone ticked, or unticked, in the Reviewers picker, to ask or withdraw once it closes.
+public struct ReviewerChoice: Sendable, Equatable {
+    public let reviewer: Reviewer
+    public let asks: Bool
+}
+
 public enum PendingChange: Sendable, Equatable {
     /// Its head commit moved, so the diff is out of date.
     case newCommits
