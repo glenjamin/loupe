@@ -18,9 +18,12 @@ public enum FileOrder: Sendable, Hashable, CaseIterable {
 /// their use of each other, so each is read with what it's for; a README follows the last of the
 /// files it describes. Files of one small module are grouped but not ordered by it. A group's
 /// interfaces, such as the `.proto` files its code is generated from, and what they use, lead it
-/// either way up, as what the rest is built on and offers. Ties, and files that use each other in a
-/// cycle, keep the order the directory tree lists them in, so files with no links between them list
-/// as the tree does.
+/// either way up, as what the rest is built on and offers. A companion's uses give way to its
+/// subject's, counting only where they make no cycle, so a test reaching across its package
+/// doesn't tangle the files it tests. Files that still use each other in a cycle go from where
+/// code outside it enters, top down, or to there, bottom up. Ties, and cycles with no clear
+/// entry, keep the order the directory tree lists them in, so files with no links between them
+/// list as the tree does.
 public struct FileGraph: Sendable, Equatable {
     public struct Group: Sendable, Equatable {
         public let files: [String]
@@ -88,14 +91,24 @@ public struct FileGraph: Sendable, Equatable {
         }
         var contracted: [String: Set<String>] = [:]
         var joins: [String: Set<String>] = [:]
+        var companionUses: [(from: String, to: String)] = []
         for link in links where subject(of: link.to) != subject(of: link.from) {
+            let (from, to) = (subject(of: link.from), subject(of: link.to))
             if link.reason == .module {
-                joins[subject(of: link.from), default: []].insert(subject(of: link.to))
+                joins[from, default: []].insert(to)
+            } else if from == link.from {
+                contracted[from, default: []].insert(to)
             } else {
-                contracted[subject(of: link.from), default: []].insert(subject(of: link.to))
+                companionUses.append((from, to))
             }
         }
-        let graph = IndexedGraph(files: subjects, dependencies: contracted, joins: joins)
+        // The subjects' own uses, which say where code enters a cycle.
+        let direct = contracted
+        for use in companionUses.sorted(by: { (position[$0.from]!, position[$0.to]!) < (position[$1.from]!, position[$1.to]!) })
+        where contracted[use.from]?.contains(use.to) != true && !reaches(use.to, use.from, in: contracted) {
+            contracted[use.from, default: []].insert(use.to)
+        }
+        let graph = IndexedGraph(files: subjects, dependencies: contracted, joins: joins, direct: direct)
         var interfaces = Set(links.filter { $0.reason == .interface }.map { subject(of: $0.to) })
         var unexplored = Array(interfaces)
         while let next = unexplored.popLast() {
@@ -128,6 +141,17 @@ public struct FileGraph: Sendable, Equatable {
         return IndexedGraph(files: paths, dependencies: uses, joins: [:]).ordered(Array(paths.indices), usersFirst: usersFirst).map { paths[$0] }
     }
 
+    /// Whether `start` reaches `goal` by following `uses`.
+    private func reaches(_ start: String, _ goal: String, in uses: [String: Set<String>]) -> Bool {
+        var seen: Set<String> = [start]
+        var unexplored = [start]
+        while let next = unexplored.popLast() {
+            if next == goal { return true }
+            for used in uses[next] ?? [] where seen.insert(used).inserted { unexplored.append(used) }
+        }
+        return false
+    }
+
     /// `ordered` with each file describing others, a README, moved to after the last of them.
     private func placingDescriptions(_ ordered: [String]) -> [String] {
         let described = links.filter { $0.reason == .describes }.reduce(into: [String: Set<String>]()) { $0[$1.from, default: []].insert($1.to) }
@@ -147,8 +171,10 @@ private struct IndexedGraph {
     let uses: [[Int]]
     let usedBy: [[Int]]
     let joined: [[Int]]
+    /// Those using each file directly, rather than through a companion.
+    let directlyUsedBy: [Set<Int>]
 
-    init(files: [String], dependencies: [String: Set<String>], joins: [String: Set<String>]) {
+    init(files: [String], dependencies: [String: Set<String>], joins: [String: Set<String>], direct: [String: Set<String>] = [:]) {
         let position = Dictionary(uniqueKeysWithValues: files.enumerated().map { ($1, $0) })
         var uses = Array(repeating: [Int](), count: files.count)
         var usedBy = uses
@@ -167,9 +193,15 @@ private struct IndexedGraph {
                 joined[to].append(from)
             }
         }
+        var directlyUsedBy = Array(repeating: Set<Int>(), count: files.count)
+        for (file, used) in direct {
+            guard let from = position[file] else { continue }
+            for to in used.compactMap({ position[$0] }) { directlyUsedBy[to].insert(from) }
+        }
         self.uses = uses
         self.usedBy = usedBy
         self.joined = joined
+        self.directlyUsedBy = directlyUsedBy
     }
 
     /// The files joined by use in either direction or by a join, each ascending, as are the first
@@ -194,8 +226,7 @@ private struct IndexedGraph {
     }
 
     /// `component`'s files with each before those it uses, or after them: cycles are taken as one
-    /// file, whose members keep the tree's order, and among those free to go next the earliest
-    /// in the tree goes first.
+    /// file, and among those free to go next the earliest in the tree goes first.
     func ordered(_ component: [Int], usersFirst: Bool) -> [Int] {
         let cycles = stronglyConnected(component)
         var cycleOf: [Int: Int] = [:]
@@ -220,13 +251,29 @@ private struct IndexedGraph {
         while !ready.isEmpty {
             let next = ready.indices.min { cycles[ready[$0]][0] < cycles[ready[$1]][0] }!
             let cycle = ready.remove(at: next)
-            ordered += cycles[cycle]
+            ordered += enteredFirst(cycles[cycle], usersFirst: usersFirst)
             for target in after[cycle] {
                 waiting[target] -= 1
                 if waiting[target] == 0 { ready.append(target) }
             }
         }
         return ordered
+    }
+
+    /// A cycle's members, those code outside it uses first top down, or last bottom up, as that's
+    /// where reading it starts; uses by the files themselves count over their companions'. In the
+    /// tree's order otherwise.
+    private func enteredFirst(_ members: [Int], usersFirst: Bool) -> [Int] {
+        guard members.count > 1 else { return members }
+        let inside = Set(members)
+        func entered(_ users: (Int) -> Set<Int>) -> [Int] {
+            members.filter { !users($0).subtracting(inside).isEmpty }
+        }
+        var entries = entered { directlyUsedBy[$0] }
+        if entries.isEmpty || entries.count == members.count { entries = entered { Set(usedBy[$0]) } }
+        guard !entries.isEmpty, entries.count < members.count else { return members }
+        let rest = members.filter { !entries.contains($0) }
+        return usersFirst ? entries + rest : rest + entries
     }
 
     /// Tarjan's strongly connected components of `component`, each ascending.

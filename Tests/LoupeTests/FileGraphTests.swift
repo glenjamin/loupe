@@ -38,14 +38,33 @@ struct FileGraphTests {
         #expect(graph.ordered(.bottomUp) == ["core.go", "x.go", "y.go"])
     }
 
-    @Test func takesFilesUsingEachOtherInACycleTogetherInTheTreesOrder() {
+    @Test func takesFilesUsingEachOtherInACycleTogetherFromWhereCodeEntersIt() {
         let graph = namedGraph(["main.go", "b.go", "a.go", "base.go"], [
-            "main.go": ["a.go"],
+            "main.go": ["b.go"],
             "a.go": ["b.go"],
             "b.go": ["a.go", "base.go"],
         ])
-        #expect(graph.ordered(.topDown) == ["main.go", "a.go", "b.go", "base.go"])
+        #expect(graph.ordered(.topDown) == ["main.go", "b.go", "a.go", "base.go"])
         #expect(graph.ordered(.bottomUp) == ["base.go", "a.go", "b.go", "main.go"])
+
+        // With no way in from outside, the tree's order.
+        let closed = namedGraph(["b.go", "a.go"], ["a.go": ["b.go"], "b.go": ["a.go"]])
+        #expect(closed.ordered(.topDown) == ["a.go", "b.go"])
+        #expect(closed.ordered(.bottomUp) == ["a.go", "b.go"])
+    }
+
+    @Test func aTestsUsesAcrossItsPackageDontTangleTheFilesItTests() {
+        // One Go package: the applier and its staging use each other, the replica uses the
+        // applier, and each test reaches whatever it needs, as same-package tests do.
+        let graph = namedGraph(["pkg/apply.go", "pkg/apply_test.go", "pkg/replica.go", "pkg/replica_test.go", "pkg/stage.go", "pkg/types.go"], [
+            "pkg/apply.go": ["pkg/stage.go", "pkg/types.go"],
+            "pkg/stage.go": ["pkg/apply.go"],
+            "pkg/replica.go": ["pkg/apply.go"],
+            "pkg/apply_test.go": ["pkg/replica.go", "pkg/stage.go", "pkg/types.go"],
+            "pkg/replica_test.go": ["pkg/apply.go", "pkg/stage.go", "pkg/types.go"],
+        ])
+        #expect(graph.ordered(.topDown) == ["pkg/replica.go", "pkg/replica_test.go", "pkg/apply.go", "pkg/apply_test.go", "pkg/stage.go", "pkg/types.go"])
+        #expect(graph.ordered(.bottomUp) == ["pkg/types.go", "pkg/stage.go", "pkg/apply.go", "pkg/apply_test.go", "pkg/replica.go", "pkg/replica_test.go"])
     }
 
     @Test func withNoDependenciesListsAsTheTreeDoes() {
